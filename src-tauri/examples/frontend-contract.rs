@@ -3,7 +3,7 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let output = args.next().map_or_else(
-        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/services/bindings.ts"),
+        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/api/bindings.ts"),
         std::path::PathBuf::from,
     );
     if args.next().is_some() {

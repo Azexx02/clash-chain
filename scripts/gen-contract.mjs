@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
-const BINDINGS = path.join(ROOT, 'src/services/bindings.ts')
+const BINDINGS = path.join(ROOT, 'src/api/bindings.ts')
 const args = process.argv.slice(2)
 if (args.length > 1 || (args.length === 1 && args[0] !== '--check')) {
   console.error('usage: gen-contract.mjs [--check]')
@@ -24,6 +24,8 @@ try {
       'clash-verge',
       '--example',
       'frontend-contract',
+      '--features',
+      'clippy',
       '--locked',
       '-q',
       ...(check ? ['--', output] : []),

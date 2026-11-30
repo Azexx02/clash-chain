@@ -1,0 +1,60 @@
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+
+interface CommandFailureShape {
+  code?: string | null
+  detail?: unknown
+}
+
+export function normalizeCommandError(error: unknown): string {
+  if (typeof error === 'string') {
+    return error
+  }
+  if (error instanceof Error) {
+    return error.message
+  }
+  if (typeof error === 'object' && error !== null) {
+    const candidate = error as CommandFailureShape
+    if (typeof candidate.detail === 'string') {
+      return candidate.code
+        ? `[${candidate.code}] ${candidate.detail}`
+        : candidate.detail
+    }
+  }
+  return '未知IPC调用错误'
+}
+
+export async function invokeSafe<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (error) {
+    throw new Error(normalizeCommandError(error), { cause: error })
+  }
+}
+
+export interface AppEventHandlers {
+  onChainStateChanged: () => void
+  onVergeChanged: () => void
+  onProfilesChanged: () => void
+}
+
+export async function subscribeAppEvents(
+  handlers: AppEventHandlers,
+): Promise<() => void> {
+  const unlisteners: UnlistenFn[] = await Promise.all([
+    listen('chain://state-changed', () => {
+      handlers.onChainStateChanged()
+    }),
+    listen('verge://refresh-verge-config', () => {
+      handlers.onVergeChanged()
+    }),
+    listen('verge://refresh-profiles', () => {
+      handlers.onProfilesChanged()
+    }),
+  ])
+
+  return () => {
+    for (const unlisten of unlisteners) {
+      unlisten()
+    }
+  }
+}

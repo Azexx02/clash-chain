@@ -24,7 +24,7 @@ const ipcBoundaryRules = ({
             name: '@tauri-apps/api/core',
             importNames: ['invoke'],
             allowTypeImports: true,
-            message: 'Invoke backend commands through services/cmds.',
+            message: 'Invoke backend commands through src/api/.',
           },
         ]
       : []),
@@ -34,8 +34,7 @@ const ipcBoundaryRules = ({
             name: '@tauri-apps/api/event',
             importNames: ['listen', 'emit', 'emitTo', 'once'],
             allowTypeImports: true,
-            message:
-              'The event bus owns Tauri event subscriptions and emissions.',
+            message: 'src/api/tauri.ts owns Tauri event subscriptions.',
           },
         ]
       : []),
@@ -48,7 +47,7 @@ const ipcBoundaryRules = ({
           importNames: ['commands'],
           allowTypeImports: true,
           message:
-            'Only services/cmds may import generated command implementations.',
+            'Only src/api/ may import generated command implementations.',
         },
       ]
   const modules = [
@@ -59,36 +58,33 @@ const ipcBoundaryRules = ({
     {
       selector: `ImportExpression[source.value='${name}']`,
       message:
-        'Use the owned IPC service boundary instead of dynamically importing Tauri APIs.',
+        'Use the owned IPC API boundary instead of dynamically importing Tauri APIs.',
     },
     {
       selector: `CallExpression[callee.name='require'][arguments.0.value='${name}']`,
       message:
-        'Use the owned IPC service boundary instead of requiring Tauri APIs.',
+        'Use the owned IPC API boundary instead of requiring Tauri APIs.',
     },
     {
       selector: `TSImportEqualsDeclaration[moduleReference.expression.value='${name}']`,
-      message: 'Use the owned IPC service boundary for Tauri APIs.',
+      message: 'Use the owned IPC API boundary for Tauri APIs.',
     },
   ])
   if (!allowCommands) {
     syntax.push(
       {
         selector: 'ImportExpression[source.value=/bindings(\\.ts)?$/]',
-        message:
-          'Only services/cmds may load generated command implementations.',
+        message: 'Only src/api/ may load generated command implementations.',
       },
       {
         selector:
           "CallExpression[callee.name='require'][arguments.0.value=/bindings(\\.ts)?$/]",
-        message:
-          'Only services/cmds may load generated command implementations.',
+        message: 'Only src/api/ may load generated command implementations.',
       },
       {
         selector:
           'TSImportEqualsDeclaration[moduleReference.expression.value=/bindings(\\.ts)?$/]',
-        message:
-          'Only services/cmds may load generated command implementations.',
+        message: 'Only src/api/ may load generated command implementations.',
       },
     )
   }
@@ -127,12 +123,10 @@ export default defineConfig([
         projectService: {
           allowDefaultProject: [
             'eslint.config.ts',
-            `vite.config.mts`,
+            'vite.config.mts',
+            'vitest.config.mts',
             'scripts/*.mjs',
             'scripts-workflow/*.mjs',
-            'tests/*.ts',
-            'src/polyfills/*.js',
-            'tests/*.mjs',
           ],
         },
       },
@@ -150,7 +144,6 @@ export default defineConfig([
     },
 
     rules: {
-      // React
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       'react-compiler/react-compiler': 'error',
@@ -160,8 +153,6 @@ export default defineConfig([
       ],
 
       '@eslint-react/no-forward-ref': 'off',
-
-      // React performance and production quality rules
       '@eslint-react/no-array-index-key': 'warn',
       '@eslint-react/no-children-count': 'error',
       '@eslint-react/no-children-for-each': 'error',
@@ -184,10 +175,7 @@ export default defineConfig([
       '@eslint-react/jsx-no-useless-fragment': 'warn',
       'sukka/react-prefer-destructuring-assignment': 'warn',
 
-      // TypeScript
-      '@typescript-eslint/no-explicit-any': 'off',
-
-      // unused-imports 代替 no-unused-vars
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': 'off',
       'unused-imports/no-unused-imports': 'error',
       'unused-imports/no-unused-vars': [
@@ -201,7 +189,6 @@ export default defineConfig([
         },
       ],
 
-      // Import
       'import-x/no-unresolved': 'error',
       'import-x/order': [
         'warn',
@@ -222,16 +209,14 @@ export default defineConfig([
         },
       ],
 
-      // 其他常见
       'prefer-const': 'warn',
       'no-case-declarations': 'error',
       'no-fallthrough': 'error',
-      'no-empty': ['warn', { allowEmptyCatch: true }],
+      'no-empty': ['error', { allowEmptyCatch: false }],
     },
   },
   {
     files: ['scripts/*.mjs'],
-
     languageOptions: {
       globals: {
         ...globals.browser,
@@ -261,28 +246,26 @@ export default defineConfig([
     rules: ipcBoundaryRules(),
   },
   {
-    files: ['src/services/cmds.ts'],
+    files: ['src/api/*.ts'],
     rules: ipcBoundaryRules({ allowCommands: true }),
   },
   {
-    files: ['src/services/bindings.ts'],
-    rules: ipcBoundaryRules({ allowCommands: true, allowInvoke: true }),
+    files: ['src/api/tauri.ts'],
+    rules: ipcBoundaryRules({
+      allowCommands: true,
+      allowInvoke: true,
+      allowEvents: true,
+    }),
   },
   {
-    files: ['src/services/bus/**/*.{ts,tsx}'],
-    rules: ipcBoundaryRules({ allowEvents: true }),
-  },
-  {
-    files: [
-      'src/components/proxy/proxy-chain.tsx',
-      'src/components/proxy/proxy-groups-chain.tsx',
-      'src/pages/proxies.tsx',
-    ],
+    files: ['src/api/bindings.ts'],
     rules: {
-      '@typescript-eslint/no-floating-promises': [
-        'error',
-        { ignoreVoid: false },
-      ],
+      ...ipcBoundaryRules({ allowCommands: true, allowInvoke: true }),
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/ban-ts-comment': 'off',
+      'unused-imports/no-unused-vars': 'off',
+      'unused-imports/no-unused-imports': 'off',
+      'import-x/order': 'off',
     },
   },
 ])

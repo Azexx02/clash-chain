@@ -8,7 +8,7 @@
     "crates/**/Cargo.toml",
     "rust-toolchain.toml",
     "src-tauri/tauri.conf*.json",
-    "src/services/bindings.ts",
+    "src/api/bindings.ts",
     "scripts/gen-contract.mjs",
     "scripts/check-contract-changes.mjs",
     "biome.json",

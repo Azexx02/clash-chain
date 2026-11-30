@@ -55,48 +55,12 @@ args = ["exec", "lint-staged"]
 command = "cmd.exe"
 args = ["/d", "/c", "pnpm", "exec", "lint-staged"]
 
-[tasks.i18n-format]
-description = "Format i18n keys"
-command = "pnpm"
-args = ["i18n:format"]
-
-[tasks.i18n-format.windows]
-command = "cmd.exe"
-args = ["/d", "/c", "pnpm", "i18n:format"]
-
-[tasks.i18n-types]
-description = "Generate i18n key types"
-command = "pnpm"
-args = ["i18n:types"]
-
-[tasks.i18n-types.windows]
-command = "cmd.exe"
-args = ["/d", "/c", "pnpm", "i18n:types"]
-
-[tasks.git-add]
-description = "Add generated files back to git index"
-command = "git"
-args = [
-  "add",
-  "src/locales",
-  "crates/clash-verge-i18n/locales",
-  "src/types/generated",
-]
-
 # --- Jobs ---
 
 [tasks.frontend-format]
 description = "Frontend format checks"
 script_runner = "@duckscript"
 script = '''
-# i18n related changes
-has_i18n = exec git diff --cached --quiet -- src/locales crates/clash-verge-i18n/locales
-if eq ${has_i18n.code} 1
-  cm_run_task i18n-format
-  cm_run_task i18n-types
-  cm_run_task git-add
-end
-
 # frontend related changes
 has_frontend = exec git diff --cached --quiet -- "*.js" "*.jsx" "*.ts" "*.tsx" "*.json" "*.css" "*.scss" "*.html"
 if eq ${has_frontend.code} 1
