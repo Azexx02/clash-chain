@@ -1,140 +1,129 @@
 <h1 align="center">
-  <img src="./src-tauri/icons/icon.png" alt="Clash" width="128" />
+  <img src="./src-tauri/icons/icon.png" alt="Clash Chain" width="128" />
   <br>
-  Continuation of <a href="https://github.com/zzzgydi/clash-verge">Clash Verge</a>
-  <br>
+  Clash Chain
 </h1>
 
 <h3 align="center">
-A Clash Meta GUI based on <a href="https://github.com/tauri-apps/tauri">Tauri</a>.
+面向固定出口场景的链式出站代理桌面客户端（基于 Tauri 2 + Rust + Mihomo）
 </h3>
 
 <p align="center">
-  Languages:
-  <a href="./docs/README_en.md">English</a> ·
-  <a href="./docs/README_es.md">Español</a> ·
-  <a href="./docs/README_fa.md">فارسی</a> ·
-  <a href="./docs/README_ja.md">日本語</a> ·
-  <a href="./docs/README_ko.md">한국어</a> ·
-  <a href="./docs/README_pt.md">Português</a> ·
-  <a href="./docs/README_ru.md">Русский</a> ·
-  <a href="./README.md">简体中文</a>
+  <a href="./README.md">简体中文</a> ·
+  <a href="./docs/README_en.md">English</a>
 </p>
 
-## Preview
+---
 
-| Dark                             | Light                             |
-| -------------------------------- | --------------------------------- |
-| ![预览](./docs/preview_dark.png) | ![预览](./docs/preview_light.png) |
+## 项目简介
 
-## Install
+**Clash Chain** 基于 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 的 Rust 后端运行时底座，重构了面向“**固定落地出口 + 自动最优前驱中继链路**”的核心引擎与前端控制台。
 
-请到发布页面下载对应的安装包：[Release page](https://github.com/clash-verge-rev/clash-verge-rev/releases)<br>
-Go to the [Release page](https://github.com/clash-verge-rev/clash-verge-rev/releases) to download the corresponding installation package<br>
-Supports Windows (x64/x86), Linux (x64/arm64) and macOS 11+ (intel/apple).
-支持 Windows (x64/x86)、Linux (x64/arm64) 和 macOS 11+ (intel/apple)。
-
-#### 我应当怎样选择发行版
-
-| 版本        | 特征                                     | 链接                                                                                   |
-| :---------- | :--------------------------------------- | :------------------------------------------------------------------------------------- |
-| Stable      | 正式版，高可靠性，适合日常使用。         | [Release](https://github.com/clash-verge-rev/clash-verge-rev/releases)                 |
-| Alpha(废弃) | 测试发布流程。                           | [Alpha](https://github.com/clash-verge-rev/clash-verge-rev/releases/tag/alpha)         |
-| AutoBuild   | 滚动更新版，适合测试反馈，可能存在缺陷。 | [AutoBuild](https://github.com/clash-verge-rev/clash-verge-rev/releases/tag/autobuild) |
-
-#### 安装说明和常见问题，请到 [文档页](https://clash-verge-rev.github.io/) 查看
-
-### TG 频道: [@clash_verge_rev](https://t.me/clash_verge_re)
+传统代理客户端往往只管理单一订阅中的单个节点；而在需要固定住宅/静态出口 IP 的业务场景中，用户通常希望保持**落地出口身份严格稳定**，同时在入口节点或骨干网络出现抖动、劣化时，自动切换或降级更优的 **0 跳 / 1 跳 / 2 跳** 前驱中继路径。Clash Chain 将拓扑生成、多订阅融合、三层路由流水线、故障归因、吞吐测速与预算保护完整下沉至独立的 Rust 核心 crate，确保状态单一可信与强安全边界。
 
 ---
 
-## Promotion
+## 核心特性（Chain-Outbound 能力）
 
-### ✈️ [AI云边 -- 全新架构机场 ClaudeBorder](https://cruise.54678999.xyz/#/register?code=58q5UJZc)
-
-🔥热销中使用本链接注册即送 **3 天免费试用**，每日 **1GB 流量**：👉 [点此注册](https://cruise.54678999.xyz/#/register?code=58q5UJZc)
-
-#### AI云边 -- 全新架构机场。
-
-- 💻 多次**技术迭代后**全新亮相。
-- 🗺 全**高速稳定**正价节点。
-- 🌏 **海外团队**，不跑路
-- 🚀 线路**冗余**设计，**自动化运维**对抗各类封锁
-- 👨‍🦲 团队架构师为**大厂**网络架构师
-- 💰 极致**稳定**，亲民价**价格**
-- 🌐 全面支持**流媒体及各AI访问**
-- 🙋 7*12小时真人客服。解决您的各类问题。
-
-🌐 官网：👉 [https://www.claudeborder.com](https://cruise.54678999.xyz/#/register?code=58q5UJZc)
-
-### 🤖 [GPTKefu —— 与 Crisp 深度整合的 AI 智能客服平台](https://gptkefu.com)
-
-- 🧠 深度理解完整对话上下文 + 图片识别，自动给出专业、精准的回复，告别机械式客服。
-- ♾️ **不限回答数量**，无额度焦虑，区别于其他按条计费的 AI 客服产品。
-- 💬 售前咨询、售后服务、复杂问题解答，全场景轻松覆盖，真实用户案例已验证效果。
-- ⚡ 3 分钟极速接入，零门槛上手，即刻提升客服效率与客户满意度。
-- 🎁 高级套餐免费试用 14 天，先体验后付费：👉 [立即试用](https://gptkefu.com)
-- 📢 智能客服TG 频道：[@crisp_ai](https://t.me/crisp_ai)
+- **固定出口身份边界与 Fail-Closed 安全阻断**
+  - 所有固定出口均编译为受管独立选择器 `_co.<exitId>.sel`，绝不自动跨出口漂移。
+  - 第 1 层业务强锁引用的固定出口若缺失或离线，按 `Fail-Closed` 默认编译为 `REJECT`，杜绝流量静默泄露出非预期 IP。
+  - 每次选路切换前强制校验证据出口 IP；一旦发生 IP 漂移立即转入 `Frozen` 冻结状态并暂停切流。
+- **只读多订阅资产池与特征指纹重绑**
+  - 保持外部订阅配置只读，通过“协议 + 服务器 + 端口 + 核心凭据”指纹跨订阅改名无感重绑节点对象，并统一收敛所有代理至受管 `_co.` 命名空间。
+- **可视化泳道 DAG 链式工作台**
+  - 基于 `@xyflow/react` 构建入口中继池 / 可选二级中继 / 固定出口泳道画布，严格执行前向无环（DAG）校验，支持手动 `0 跳`直连、`1 跳`中继与 `2 跳`两级接力链路生成及候选剪枝。
+- **三层确定性路由流水线与 Mode 2A / Mode 2B**
+  - **第 1 层**：高优先级业务强锁声明（域名 / IP-CIDR / 进程 → 固定出口或 `REJECT`）。
+  - **第 2 层（Mode 2A / Mode 2B）**：支持内置普通流量分流规则（Mode 2A），也兼容完整导入主订阅原生 `select` 策略组与 `rule-providers`（Mode 2B），并通过 `exclude-filter: ^_co\.` 防止健康探针或链式隐藏路径污染用户手动/自动组。
+  - **第 3 层**：兜底策略（`ChainExit` / `Direct` / 主订阅策略组 / `Reject`），配合统一 `redir-host` 纯净托管 DNS 与独立的全局（`GLOBAL`）模式旁路告警。
+- **L1 手动两阶段漏斗扫描 & 故障归因**
+  - 支持对任意固定出口发起两阶段诊断（Stage 1 HTTP 204 并发测延与 `Detour` 绕路剪枝 + 直连失败过桥豁免；Stage 2 Top-12 去 TTFB 流式吞吐测试与出口 IP 核验），支持运行中取消与一键应用。
+  - 常驻 Guard 引擎支持跨入口域故障归因（`RelayEntry` vs `ExitUnreachable`）、断路器退避以及手动主路冷却后的连续 3 轮健康回切。
+- **L2 动态活跃集、每日预算账本与 Ranker 引擎**
+  - 自动收敛当前被第 1 层强锁、Mode 2A 默认策略或 Mode 2B 主组实际选中的活跃出口（$\mathcal{A} = \mathcal{A}_{\text{static}} \cup \mathcal{A}_{\text{layer2B}}$），未启用及退选出口自动进入彻底零探测 `Dormant` 状态。
+  - 内置按 UTC 零点重置的双层每日吞吐探测预算账本（默认单出口 `50 MB/日`、全局 `80 MB/日`），超预算自动降级为仅 HTTP 204 保活（`DegradedGuard`）。
+  - 支持 `4~5` 条短名单与探索位保留、`K = 2` 连续胜出滞回切换、`900s` 冷却及 `1h -> 2h -> 4h` 探测退避、`Auto2Hop -> Auto1Hop` 85% 回迁，以及近实时虚拟化连接归属审计表。
 
 ---
 
-## Features
+## 继承的底层运行时能力
 
-- 基于性能强劲的 Rust 和 Tauri 2 框架
-- 内置[Clash.Meta(mihomo)](https://github.com/MetaCubeX/mihomo)内核，并支持切换 `Alpha` 版本内核。
-- 简洁美观的用户界面，支持自定义主题颜色、代理组/托盘图标以及 `CSS Injection`。
-- 配置文件管理和增强（Merge 和 Script），配置文件语法提示。
-- 系统代理和守卫、`TUN(虚拟网卡)` 模式。
-- 可视化节点和规则编辑
-- WebDav 配置备份和同步
+在全新链式出站架构之外，Clash Chain 完整保留了经过长期验证的底层客户端基础设施：
 
-### FAQ
+- **Rust + Tauri 2 高性能桌面架构**：Rust Workspace 模块化设计，Specta 自动生成 TypeScript / Rust IPC 强类型契约。
+- **内置 Mihomo (Clash.Meta) 内核**：支持 `verge-mihomo` 与 `Alpha` 内核切换、Sidecar 模式及 Windows/macOS/Linux 系统特权服务（`clash-verge-service`）托管启动。
+- **系统代理与虚拟网卡**：支持系统代理接管、系统代理守卫（Guard）及 `TUN` 虚拟网卡模式。
+- **轻量简洁 UI 与多主题**：基于 React 19 + Tailwind CSS v4 + shadcn/Radix UI 构建，支持浅色 / 深色 / 跟随系统主题及桌面托盘控制。
 
-Refer to [Doc FAQ Page](https://clash-verge-rev.github.io/faq/windows.html)
+---
 
-### Donation
+## 目录结构概览
 
-[捐助Clash Verge Rev的开发](https://github.com/sponsors/clash-verge-rev)
+```text
+clash-chain/
+├── crates/
+│   ├── chain-outbound/      # 核心链式出站域模型、DAG、编译器、Guard、Ranker 与预算账本
+│   └── clash-verge-*/       # 继承的基础设施支持 crate（日志、限流、草稿事务、系统信息等）
+├── src-tauri/               # Tauri 2 主进程、mihomo 生命周期、特权服务 IPC 与精简桥接层
+├── src/                     # React 19 + TypeScript 前端界面（首页、链式工作台、分流、订阅、审计、设置）
+├── scripts/                 # prebuild 二进制拉取、Specta 契约校验、架构边界检查脚本
+└── docs/                    # 英文说明与资源文档
+```
 
-## Development
+---
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for more details.
+## 开发与校验
 
-To run the development server, execute the following commands after all prerequisites for **Tauri** are installed:
+环境要求：Node.js LTS、`pnpm`（`12.x`）、Rust toolchain（见 `rust-toolchain.toml`）及对应平台的 **Tauri 2** 构建依赖。
 
 ```shell
+# 1. 安装前端依赖
 pnpm i
+
+# 2. 拉取 Mihomo 内核、GeoData 与服务组件（国内网络可按需设置 GITHUB_PROXY 镜像前缀）
 pnpm run prebuild
+
+# 3. 启动桌面开发环境（独立 .dev 应用数据目录隔离，安全不影响正式环境配置）
 pnpm dev
 ```
 
-`pnpm dev` runs the desktop app in debug mode against the single Service
-channel: an installed service is reused, and an uninstalled one keeps the app
-in Sidecar mode. Debug sessions keep their profiles and settings in the
-isolated `.dev` application data directory.
+常用全量校验与打包命令：
 
-## Contributions
+```shell
+# 跨端契约、代码格式、类型检查、Lint、架构边界与单测
+pnpm gen:contract --check
+pnpm format:check
+pnpm typecheck
+pnpm lint
+pnpm arch:check
+pnpm knip:check
+pnpm test
 
-Issue and PR welcome!
+# Rust 工作区检查、Clippy 严格门禁与全量单测/集成测试
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --features clash-verge/clippy -- -D warnings
+cargo test --workspace --features clash-verge/clippy
 
-## Acknowledgement
+# 快速本地打包（产物输出为 clash-chain / clash-chain.exe 及对应平台安装包）
+pnpm build:fast
+```
 
-Clash Verge rev was based on or inspired by these projects and so on:
+---
 
-- [zzzgydi/clash-verge](https://github.com/zzzgydi/clash-verge): A Clash GUI based on tauri. Supports Windows, macOS and Linux.
-- [tauri-apps/tauri](https://github.com/tauri-apps/tauri): Build smaller, faster, and more secure desktop applications with a web frontend.
-- [Dreamacro/clash](https://github.com/Dreamacro/clash): A rule-based tunnel in Go.
-- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo): A rule-based tunnel in Go.
-- [Fndroid/clash_for_windows_pkg](https://github.com/Fndroid/clash_for_windows_pkg): A Windows/macOS GUI based on Clash.
-- [vitejs/vite](https://github.com/vitejs/vite): Next generation frontend tooling. It's fast!
+## 致谢
 
-## Privacy
+Clash Chain 的底层运行时与系统适配基础设施借鉴并受益于以下优秀开源项目：
 
-Clash Verge Rev 不收集任何用户数据，配置与日志仅保存在本地。详见[隐私政策](./PRIVACY.md)。
+- [clash-verge-rev/clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)：成熟稳健的 Tauri 2 + Mihomo 跨平台客户端底座。
+- [zzzgydi/clash-verge](https://github.com/zzzgydi/clash-verge)：Clash Verge 初代 Tauri 客户端先驱。
+- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)：核心网络隧道与规则引擎。
+- [tauri-apps/tauri](https://github.com/tauri-apps/tauri)：轻量安全的跨平台桌面应用框架。
+- [vitejs/vite](https://github.com/vitejs/vite)：高性能现代前端构建工具链。
 
-Clash Verge Rev does not collect any user data; configuration and logs stay on
-your own device. See the [Privacy Policy](./PRIVACY.md) for details.
+---
 
-## License
+## 隐私与开源协议
 
-GPL-3.0 License. See [License here](./LICENSE) for details.
+- **隐私政策**：Clash Chain 不收集任何用户遥测数据，订阅、指纹、规则与探测记录均仅保留在本地设备。详情参见 [PRIVACY.md](./PRIVACY.md)。
+- **开源协议**：本项目遵循 **GPL-3.0-only** 协议发布，详情参见 [LICENSE](./LICENSE)。

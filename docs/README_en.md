@@ -1,136 +1,129 @@
 <h1 align="center">
-  <img src="../src-tauri/icons/icon.png" alt="Clash" width="128" />
+  <img src="../src-tauri/icons/icon.png" alt="Clash Chain" width="128" />
   <br>
-  Continuation of <a href="https://github.com/zzzgydi/clash-verge">Clash Verge</a>
-  <br>
+  Clash Chain
 </h1>
 
 <h3 align="center">
-A Clash Meta GUI built with <a href="https://github.com/tauri-apps/tauri">Tauri</a>.
+A fixed-exit chain-outbound proxy desktop client built with Tauri 2, Rust, and Mihomo.
 </h3>
 
 <p align="center">
-  Languages:
-  <a href="./README_en.md">English</a> ·
-  <a href="./README_es.md">Español</a> ·
-  <a href="./README_fa.md">فارسی</a> ·
-  <a href="./README_ja.md">日本語</a> ·
-  <a href="./README_ko.md">한국어</a> ·
-  <a href="./README_pt.md">Português</a> ·
-  <a href="./README_ru.md">Русский</a> ·
-  <a href="../README.md">简体中文</a>
+  <a href="../README.md">简体中文</a> ·
+  <a href="./README_en.md">English</a>
 </p>
 
-## Preview
+---
 
-| Dark                                | Light                                 |
-| ----------------------------------- | ------------------------------------- |
-| ![Dark Preview](./preview_dark.png) | ![Light Preview](./preview_light.png) |
+## Overview
 
-## Install
+**Clash Chain** builds upon the battle-tested Rust backend runtime of [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) while introducing an independent chain-outbound core crate (`crates/chain-outbound`) and a purpose-built React console tailored for **fixed exit IPs with resilient, automatically optimized upstream relay paths**.
 
-Visit the [Release page](https://github.com/clash-verge-rev/clash-verge-rev/releases) to download the installer that matches your platform.<br>
-We provide packages for Windows (x64/x86), Linux (x64/arm64), and macOS 10.15+ (Intel/Apple).
-
-#### Choosing a Release Channel
-
-| Channel     | Description                                                           | Link                                                                                   |
-| :---------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
-| Stable      | Official builds with high reliability, ideal for daily use.           | [Release](https://github.com/clash-verge-rev/clash-verge-rev/releases)                 |
-| Alpha (EOL) | Legacy builds used to validate the publish pipeline.                  | [Alpha](https://github.com/clash-verge-rev/clash-verge-rev/releases/tag/alpha)         |
-| AutoBuild   | Rolling builds for testing and feedback. Expect experimental changes. | [AutoBuild](https://github.com/clash-verge-rev/clash-verge-rev/releases/tag/autobuild) |
-
-#### Installation Guides & FAQ
-
-Read the [project documentation](https://clash-verge-rev.github.io/) for install steps, troubleshooting, and frequently asked questions.
-
-### Telegram Channel
-
-Join [@clash_verge_rev](https://t.me/clash_verge_re) for update announcements.
+In workflows requiring a strictly stable exit IP (e.g., residential or static exit endpoints), users need the terminal exit identity locked while transparently adapting upstream relay hops (`0-hop direct`, `1-hop relay`, or `2-hop tiered relay`) around transit congestion or entry disruptions. Clash Chain concentrates topology validation, multi-subscription fusion, three-layer routing compilation, fault attribution, throughput probing, and daily probe-budget governance inside Rust so runtime state remains singular and deterministic.
 
 ---
 
-## Promotion
+## Core Chain-Outbound Features (L0–L2)
 
-### ✈️ [Doggygo VPN — A Technical-Grade Proxy Service](https://cvr.dginv.click/#/register?code=oaxsAGo6)
-
-🚀 A high-performance, overseas, technical-grade proxy service offering free trials and discounted plans, fully unlocking streaming platforms and AI services. The world’s first provider to adopt the **QUIC protocol**.
-
-🎁 Register via the **Clash Verge exclusive invitation link** to receive **3 days of free trial**, with **1GB traffic per day**: 👉 [Register here](https://cvr.dginv.click/#/register?code=oaxsAGo6)
-
-#### **Core Advantages:**
-
-- 📱 Self-developed iOS client (the industry’s “only one”), with technology proven in production and **significant ongoing R&D investment**
-- 🧑‍💻 **12-hour live customer support** (also assists with Clash Verge usage issues)
-- 💰 Discounted plans at **only CNY 21 per month, 160GB traffic, 20% off with annual billing**
-- 🌍 Overseas team, no risk of shutdown or exit scams, with up to **50% referral commission**
-- ⚙️ **Cluster-based load balancing** architecture with **real-time load monitoring and elastic scaling**, high-speed dedicated lines (compatible with legacy clients), ultra-low latency, unaffected by peak hours, **4K streaming loads instantly**
-- ⚡ The world’s first **QUIC-protocol-based proxy service**, now featuring faster **QUIC-family protocols** (best paired with the Clash Verge client)
-- 🎬 Unlocks **streaming platforms and mainstream AI services**
-
-🌐 Official Website: 👉 [https://狗狗加速.com](https://cvr.dginv.click/#/register?code=oaxsAGo6)
-
-### 🤖 [GPTKefu — AI-Powered Customer Service Platform Deeply Integrated with Crisp](https://gptkefu.com)
-
-- 🧠 Deep understanding of full conversation context + image recognition, automatically providing professional and precise replies — no more robotic responses.
-- ♾️ **Unlimited replies**, no quota anxiety — unlike other AI customer service products that charge per message.
-- 💬 Pre-sales inquiries, after-sales support, complex Q&A — covers all scenarios effortlessly, with real user cases to prove it.
-- ⚡ 3-minute setup, zero learning curve — instantly boost customer service efficiency and satisfaction.
-- 🎁 Free 14-day trial of the Premium plan — try before you pay: 👉 [Start Free Trial](https://gptkefu.com)
-- 📢 AI Customer Service TG Channel: [@crisp_ai](https://t.me/crisp_ai)
+- **Fixed-Exit Boundary & Fail-Closed Protection**
+  - Compiles every fixed exit into an isolated managed selector (`_co.<exitId>.sel`) that never drifts across different exit endpoints.
+  - Enforces strict `Fail-Closed` (`REJECT`) rules when a Layer 1 locked exit is missing or offline, preventing silent leaks over unintended paths.
+  - Verifies exit IP before switching paths and immediately transitions to `Frozen` on baseline exit IP drift.
+- **Read-Only Multi-Subscription Pool & Fingerprint Rebinding**
+  - Keeps external subscriptions strictly read-only, matches nodes across subscription renames via credential/endpoint fingerprints, and namespaces internal objects under `_co.`.
+- **Swimlane DAG Chain Workbench**
+  - Interactive `@xyflow/react` canvas organized by Tier 1 relay / Tier 2 relay / Fixed Exit columns, with forward DAG validation supporting `0-hop`, `1-hop`, and `2-hop` paths plus candidate pruning.
+- **Three-Layer Deterministic Routing & Mode 2A / Mode 2B**
+  - **Layer 1**: High-priority business claims (domain / IP-CIDR / process → fixed exit or `REJECT`).
+  - **Layer 2 (`Mode 2A` / `Mode 2B`)**: Built-in rule list (`Mode 2A`) or full primary-subscription compatibility (`Mode 2B`) preserving original `select` groups and `rule-providers`, injecting `exclude-filter: ^_co\.` into `include-all` groups, stripping upstream `dns:` and emitting clean managed `redir-host` DNS.
+  - **Layer 3**: Configurable fallback target (`ChainExit` / `Direct` / primary group / `Reject`) with isolated `GLOBAL` mode semantics and top-banner bypass alerts.
+- **L1 Two-Stage Manual Funnel Scan & Fault Attribution**
+  - Runs on-demand two-stage diagnostics (`Stage 1` HTTP 204 RTT + `Detour` pruning with direct-failure bridge bypass; `Stage 2` Top-12 TTFB-stripped streaming throughput + exit IP verification) with live cancellation.
+  - Resident Guard daemon separates `RelayEntry` vs `ExitUnreachable` faults across distinct entry domains and restores degraded manual primaries after cooldown + 3 consecutive healthy checks.
+- **L2 Dynamic Active Set, Daily Budget Ledger & Ranker Engine**
+  - Tracks active exits ($\mathcal{A} = \mathcal{A}_{\text{static}} \cup \mathcal{A}_{\text{layer2B}}$) across static targets and active Mode 2B selections; deselected exits enter zero-probe `Dormant` state.
+  - Enforces UTC-resetting daily throughput probe caps (`50 MB/exit`, `80 MB/global`), falling back cleanly to Guard-only liveness (`DegradedGuard`) when exhausted.
+  - Drives `4–5` path shortlist selection with exploration-slot pinning, `K = 2` hysteresis, `900s` cooldown, `1h -> 2h -> 4h` backoff, `Auto2Hop -> Auto1Hop` 85% failback, and a virtualized live connection audit table.
 
 ---
 
-## Features
+## Retained Runtime Foundation
 
-- Built on high-performance Rust with the Tauri 2 framework
-- Ships with the embedded [Clash.Meta (mihomo)](https://github.com/MetaCubeX/mihomo) core and supports switching to the `Alpha` channel
-- Clean, polished UI with theme color controls, proxy group/tray icons, and `CSS Injection`
-- Enhanced profile management (Merge and Script helpers) with configuration syntax hints
-- System proxy controls, guard mode, and `TUN` (virtual network adapter) support
-- Visual editors for nodes and rules
-- WebDAV-based backup and sync for configurations
+Alongside the new chain-outbound engine, Clash Chain retains upstream runtime infrastructure:
 
-### FAQ
+- **Cross-Platform Tauri 2 + Rust 2024 Foundation**: Modular workspace architecture with Specta-generated TypeScript IPC contracts.
+- **Embedded Mihomo (`Clash.Meta`) Cores**: Switchable `verge-mihomo` and `Alpha` binaries via Sidecar or privileged system service (`clash-verge-service`).
+- **System Proxy, Guard & TUN Mode**: Managed OS proxy configuration, proxy guard, and virtual network adapter (`TUN`) support.
+- **Modern UI & Themes**: Built with React 19, Tailwind CSS v4, and shadcn/Radix UI primitives with light/dark/system theme modes and system tray integration.
 
-See the [FAQ page](https://clash-verge-rev.github.io/faq/windows.html) for platform-specific guidance.
+---
 
-### Donation
+## Repository Layout
 
-[Support Clash Verge Rev development](https://github.com/sponsors/clash-verge-rev)
+```text
+clash-chain/
+├── crates/
+│   ├── chain-outbound/      # Core model, DAG, compiler, Guard, Ranker, and daily budget ledger
+│   └── clash-verge-*/       # Retained runtime support crates (logging, limiter, draft, sysinfo, etc.)
+├── src-tauri/               # Tauri 2 host, mihomo lifecycle, service IPC, and thin chain bridge
+├── src/                     # React 19 + TS UI (Home, Workbench, Routing, Subscriptions, Audit, Settings)
+├── scripts/                 # Sidecar prebuild fetcher, Specta contract generator, architecture checks
+└── docs/                    # English documentation and assets
+```
 
-## Development
+---
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for detailed contribution guidelines.
+## Development & Verification
 
-After installing all **Tauri** prerequisites, run the development shell with:
+Prerequisites: Node.js LTS, `pnpm` (`12.x`), the Rust toolchain pinned in `rust-toolchain.toml`, and **Tauri 2** OS build dependencies.
 
 ```shell
+# 1. Install frontend dependencies
 pnpm i
+
+# 2. Fetch Mihomo sidecars, GeoData, and service helpers (supports optional GITHUB_PROXY mirror)
 pnpm run prebuild
+
+# 3. Launch Tauri development app (uses isolated .dev app data directory)
 pnpm dev
 ```
 
-## Contributions
+Full verification & packaging commands:
 
-Issues and pull requests are welcome!
+```shell
+# Frontend contract, formatting, typecheck, lint, architecture boundary & unit tests
+pnpm gen:contract --check
+pnpm format:check
+pnpm typecheck
+pnpm lint
+pnpm arch:check
+pnpm knip:check
+pnpm test
 
-## Acknowledgement
+# Rust workspace checks, strict Clippy gate, and full test suite
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --features clash-verge/clippy -- -D warnings
+cargo test --workspace --features clash-verge/clippy
 
-Clash Verge Rev builds on or draws inspiration from these projects:
+# Fast local release build (produces clash-chain / clash-chain.exe and platform installer)
+pnpm build:fast
+```
 
-- [zzzgydi/clash-verge](https://github.com/zzzgydi/clash-verge): A Tauri-based Clash GUI for Windows, macOS, and Linux.
-- [tauri-apps/tauri](https://github.com/tauri-apps/tauri): Build smaller, faster, more secure desktop apps with a web frontend.
-- [Dreamacro/clash](https://github.com/Dreamacro/clash): A rule-based tunnel written in Go.
-- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo): A rule-based tunnel written in Go.
-- [Fndroid/clash_for_windows_pkg](https://github.com/Fndroid/clash_for_windows_pkg): A Clash GUI for Windows and macOS.
-- [vitejs/vite](https://github.com/vitejs/vite): Next-generation frontend tooling with blazing-fast DX.
+---
 
-## Privacy
+## Acknowledgements
 
-Clash Verge Rev does not collect any user data; configuration and logs stay on
-your own device. See the [Privacy Policy](../PRIVACY.md) for details.
+Clash Chain builds on top of and draws inspiration from these open-source projects:
 
-## License
+- [clash-verge-rev/clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev): Reliable cross-platform Tauri 2 + Mihomo desktop runtime.
+- [zzzgydi/clash-verge](https://github.com/zzzgydi/clash-verge): Original Tauri Clash Verge desktop client.
+- [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo): Core proxy tunnel and rule engine.
+- [tauri-apps/tauri](https://github.com/tauri-apps/tauri): Fast, secure desktop runtime for web frontends.
+- [vitejs/vite](https://github.com/vitejs/vite): Next-generation frontend build tooling.
 
-GPL-3.0 License. See the [license file](../LICENSE) for details.
+---
+
+## Privacy & License
+
+- **Privacy**: Clash Chain collects zero telemetry; subscriptions, fingerprints, rules, and probe telemetry stay local on your device. See [PRIVACY.md](../PRIVACY.md).
+- **License**: Released under **GPL-3.0-only**. See [LICENSE](../LICENSE).

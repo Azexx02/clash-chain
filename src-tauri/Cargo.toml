@@ -1,14 +1,18 @@
 [package]
 name = "clash-verge"
 version = "2.6.0"
-description = "clash verge"
+description = "Clash Chain"
 authors = ["zzzgydi", "Tunglies", "wonfen", "MystiPanda"]
 license = "GPL-3.0-only"
 repository = "https://github.com/clash-verge-rev/clash-verge-rev.git"
-default-run = "clash-verge"
+default-run = "clash-chain"
 build = "build.rs"
 edition = "2024"
 rust-version = "1.100"
+
+[[bin]]
+name = "clash-chain"
+path = "src/main.rs"
 
 [lib]
 name = "app_lib"
