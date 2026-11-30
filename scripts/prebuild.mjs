@@ -197,6 +197,14 @@ const META_MAP = {
   'linux-loong64': 'mihomo-linux-loong64',
 }
 
+function applyGithubMirror(url) {
+  const mirror = process.env.GITHUB_PROXY?.trim().replace(/\/+$/, '')
+  if (!mirror || !url.startsWith('https://github.com/')) {
+    return url
+  }
+  return `${mirror}/${url}`
+}
+
 // Release discovery
 async function getLatestAlphaVersion() {
   if (!FORCE) {
@@ -215,9 +223,10 @@ async function getLatestAlphaVersion() {
   if (httpProxy) options.agent = new HttpsProxyAgent(httpProxy)
 
   try {
-    const response = await fetch(META_ALPHA_VERSION_URL, {
+    const response = await fetch(applyGithubMirror(META_ALPHA_VERSION_URL), {
       ...options,
       method: 'GET',
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok)
       throw new Error(
@@ -249,9 +258,10 @@ async function getLatestReleaseVersion() {
   if (httpProxy) options.agent = new HttpsProxyAgent(httpProxy)
 
   try {
-    const response = await fetch(META_VERSION_URL, {
+    const response = await fetch(applyGithubMirror(META_VERSION_URL), {
       ...options,
       method: 'GET',
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok)
       throw new Error(`Failed to fetch ${META_VERSION_URL}: ${response.status}`)
@@ -306,10 +316,12 @@ async function downloadFile(url, outPath) {
     process.env.https_proxy
   if (httpProxy) options.agent = new HttpsProxyAgent(httpProxy)
 
-  const response = await fetch(url, {
+  const targetUrl = applyGithubMirror(url)
+  const response = await fetch(targetUrl, {
     ...options,
     method: 'GET',
     headers: { 'Content-Type': 'application/octet-stream' },
+    signal: AbortSignal.timeout(600_000),
   })
   if (!response.ok) {
     const body = await response.text().catch(() => '')
