@@ -1,0 +1,19 @@
+[package]
+name = "chain-outbound"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+async-trait = "0.1.92"
+hex = "0.4.3"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+sha2 = "0.11.2"
+specta = { version = "=2.0.0-rc.26", features = ["derive", "serde_json"] }
+thiserror = "2.0.20"
+tokio = { workspace = true }
+tokio-util = "0.7.20"
+
+[lints]
+workspace = true

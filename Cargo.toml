@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "src-tauri",
+  "crates/chain-outbound",
   "crates/clash-verge-draft",
   "crates/clash-verge-media-unlock",
   "crates/clash-verge-logging",
@@ -51,6 +52,7 @@ split-debuginfo = "unpacked"
 muda = { git = "https://github.com/wonfen/muda.git", rev = "547de49352791653fbdfa785f20f3c7ece8468e2" }
 
 [workspace.dependencies]
+chain-outbound = { path = "crates/chain-outbound" }
 clash-verge-draft = { path = "crates/clash-verge-draft" }
 clash-verge-media-unlock = { path = "crates/clash-verge-media-unlock" }
 clash-verge-logging = { path = "crates/clash-verge-logging" }
