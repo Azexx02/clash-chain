@@ -359,6 +359,11 @@ impl CoreManager {
         let result = self.apply_config(run_path).await;
         self.retain_applied_runtime(&Config::runtime().await, previous, &result);
         result?;
+        crate::process::AsyncHandler::spawn(|| async {
+            crate::core::chain_runtime::ChainRuntimeService::global()
+                .sync_after_core_reload()
+                .await;
+        });
         // Under the lifecycle lock, so a stop for exit waits for this write instead of outrunning it.
         #[cfg(target_os = "macos")]
         {

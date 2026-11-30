@@ -95,6 +95,16 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::get_unlock_items,
             cmd::check_media_unlock,
             cmd::check_media_unlock_item,
+            cmd::get_chain_snapshot,
+            cmd::save_routing_config,
+            cmd::switch_default_outbound,
+            cmd::switch_routing_mode,
+            cmd::upsert_chain_exit,
+            cmd::delete_chain_exit,
+            cmd::toggle_chain_exit_pause,
+            cmd::verify_chain_exit_ip,
+            cmd::save_probe_settings,
+            cmd::get_active_connections_audit,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         .dangerously_cast_bigints_to_number()

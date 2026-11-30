@@ -1,0 +1,331 @@
+use crate::config::{Config, IProfiles};
+use crate::core::CoreManager;
+use crate::core::chain_gateway::{
+    TauriMihomoGateway, allocate_probe_port, load_asset_pool, overlay_compiled_mapping, persist_workspace,
+    read_workspace_from_disk,
+};
+use crate::core::manager::RunningMode;
+use crate::core::notify::{Refresh, announce, handle::Handle};
+use crate::process::AsyncHandler;
+use crate::singleton;
+use anyhow::Result;
+use chain_outbound::{
+    AssetPool, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput, CompileAlert,
+    ExitGuardEngine, ExitIpCheckResult, ExitTelemetry, GlobalBypassWarning, GuardSupervisor, OutboundTarget,
+    ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_mode_2a, rebind_workspace,
+    validate_exit_dag_with_pool,
+};
+use clash_verge_logging::{Type, logging};
+use serde_yaml_ng::{Mapping, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainSnapshotView {
+    pub workspace: ChainWorkspaceConfig,
+    pub subscriptions: Vec<SubscriptionSummary>,
+    pub active_exit_ids: Vec<String>,
+    pub telemetry: HashMap<String, ExitTelemetry>,
+    pub alerts: Vec<CompileAlert>,
+    pub global_bypass_warning: Option<GlobalBypassWarning>,
+    pub probe_port: u16,
+}
+
+pub struct ChainRuntimeService {
+    probe_port: u16,
+    workspace: RwLock<ChainWorkspaceConfig>,
+    asset_pool: RwLock<AssetPool>,
+    last_compilation: RwLock<Option<CompilationOutput>>,
+    guard: Arc<ExitGuardEngine<TauriMihomoGateway, SystemClock>>,
+    supervisor: GuardSupervisor,
+    lifecycle_token: parking_lot::Mutex<CancellationToken>,
+}
+
+impl ChainRuntimeService {
+    fn new() -> Self {
+        let probe_port = allocate_probe_port();
+        let gateway = Arc::new(TauriMihomoGateway::new(probe_port));
+        let clock = Arc::new(SystemClock);
+        let guard = Arc::new(ExitGuardEngine::new(gateway, clock, ProbeSettings::default()));
+        Self {
+            probe_port,
+            workspace: RwLock::new(ChainWorkspaceConfig::default()),
+            asset_pool: RwLock::new(AssetPool::default()),
+            last_compilation: RwLock::new(None),
+            guard,
+            supervisor: GuardSupervisor::new(),
+            lifecycle_token: parking_lot::Mutex::new(CancellationToken::new()),
+        }
+    }
+
+    pub async fn init(&self) {
+        match read_workspace_from_disk().await {
+            Ok(Some(ws)) => *self.workspace.write().await = ws,
+            Ok(None) => {}
+            Err(err) => logging!(warn, Type::Config, "Failed to load chain_outbound.yaml: {err:#}"),
+        }
+        self.start_telemetry_forwarder();
+        if let Err(err) = self.rebuild_from_current_profiles().await {
+            logging!(warn, Type::Core, "Initial chain-outbound rebuild skipped: {err:#}");
+        }
+        self.sync_after_core_reload().await;
+    }
+
+    /// Cancels all Guard and telemetry background tasks synchronously on app exit.
+    pub fn shutdown_sync(&self) {
+        let mut guard = self.lifecycle_token.lock();
+        guard.cancel();
+        *guard = CancellationToken::new();
+    }
+
+    pub async fn compile_into_runtime(&self, profiles: &IProfiles, mut base_config: Mapping) -> Result<Mapping> {
+        let pool = load_asset_pool(profiles).await?;
+        let mut workspace = self.workspace.read().await.clone();
+        let mut alerts = rebind_workspace(&mut workspace, &pool);
+        let compiled = compile_mode_2a(&workspace, &pool, self.probe_port)?;
+        alerts.extend(compiled.alerts.clone());
+
+        let mut stored_compiled = compiled.clone();
+        stored_compiled.alerts = alerts;
+
+        overlay_compiled_mapping(&mut base_config, &compiled.config);
+        *self.asset_pool.write().await = pool;
+        *self.workspace.write().await = workspace;
+        *self.last_compilation.write().await = Some(stored_compiled);
+        Ok(base_config)
+    }
+
+    pub async fn sync_after_core_reload(&self) {
+        let compiled = self.last_compilation.read().await.clone();
+        let Some(compiled) = compiled else {
+            return;
+        };
+        let probe = self.workspace.read().await.probe.clone();
+        self.guard.sync_compilation(&compiled, probe.clone()).await;
+
+        if !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
+            let mihomo = Handle::mihomo();
+            for (group, target) in &compiled.desired_selections {
+                if let Err(err) = mihomo.select_node_for_group(group, target).await {
+                    logging!(
+                        warn,
+                        Type::Core,
+                        "Failed to sync mihomo group {group} -> {target}: {err}"
+                    );
+                }
+            }
+        }
+
+        if probe.enabled {
+            let active_unpaused: BTreeSet<String> = compiled
+                .active_exit_ids
+                .iter()
+                .filter(|id| compiled.compiled_exits.get(*id).is_some_and(|e| !e.paused && e.healthy))
+                .cloned()
+                .collect();
+            let guard_token = self.lifecycle_token.lock().child_token();
+            self.supervisor
+                .restart_with_token(
+                    Arc::clone(&self.guard),
+                    &active_unpaused,
+                    probe.guard_interval_secs,
+                    guard_token,
+                )
+                .await;
+        } else {
+            self.supervisor.stop().await;
+        }
+        Handle::notify_chain_state_changed();
+    }
+
+    pub async fn snapshot(&self) -> Result<ChainSnapshotView> {
+        if self.last_compilation.read().await.is_none() {
+            let _ = self.rebuild_from_current_profiles().await;
+        }
+        let workspace = self.workspace.read().await.clone();
+        let subscriptions = self.asset_pool.read().await.summaries();
+        let compiled = self.last_compilation.read().await.clone();
+        let telemetry = self.guard.snapshot_telemetry().await;
+        let (active_exit_ids, alerts, global_bypass_warning) = compiled.map_or_else(
+            || (Vec::new(), Vec::new(), None),
+            |c| {
+                (
+                    c.active_exit_ids.into_iter().collect(),
+                    c.alerts,
+                    c.global_bypass_warning,
+                )
+            },
+        );
+
+        Ok(ChainSnapshotView {
+            workspace,
+            subscriptions,
+            active_exit_ids,
+            telemetry,
+            alerts,
+            global_bypass_warning,
+            probe_port: self.probe_port,
+        })
+    }
+
+    pub async fn save_routing(&self, routing: ClientRoutingConfig) -> Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            ws.routing = routing;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn switch_default_outbound(&self, target: OutboundTarget) -> Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            match ws.routing.mode {
+                RoutingMode::Rule => ws.routing.default_outbound = target,
+                RoutingMode::Global => ws.routing.global_outbound = target,
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn switch_routing_mode(&self, mode: RoutingMode) -> Result<ChainSnapshotView> {
+        let view = self
+            .mutate_workspace(|ws| {
+                ws.routing.mode = mode;
+                Ok(())
+            })
+            .await?;
+        let mode_str = match mode {
+            RoutingMode::Rule => "rule",
+            RoutingMode::Global => "global",
+        };
+        let mut mapping = Mapping::new();
+        mapping.insert(Value::from("mode"), Value::from(mode_str));
+        let clash = Config::clash().await;
+        clash.edit_draft(|d| d.patch_config(&mapping));
+        clash.apply();
+        if let Err(err) = clash.data_arc().save_config().await {
+            logging!(warn, Type::Config, "Failed to persist clash mode: {err:#}");
+        }
+        announce(Refresh::Clash);
+        Ok(view)
+    }
+
+    pub async fn upsert_exit(&self, exit: ChainExitConfig) -> Result<ChainSnapshotView> {
+        let pool = self.asset_pool.read().await.clone();
+        validate_exit_dag_with_pool(&exit, &pool)?;
+        self.mutate_workspace(move |ws| {
+            if let Some(slot) = ws.chain_exits.iter_mut().find(|e| e.id == exit.id) {
+                *slot = exit;
+            } else {
+                ws.chain_exits.push(exit);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn delete_exit(&self, exit_id: &str) -> Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            let before = ws.chain_exits.len();
+            ws.chain_exits.retain(|e| e.id != exit_id);
+            if ws.chain_exits.len() == before {
+                anyhow::bail!("chain exit '{exit_id}' not found");
+            }
+            if matches!(&ws.routing.default_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
+                ws.routing.default_outbound = OutboundTarget::Direct;
+            }
+            if matches!(&ws.routing.global_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
+                ws.routing.global_outbound = OutboundTarget::Direct;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn toggle_exit_pause(&self, exit_id: &str, paused: bool) -> Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            let Some(exit) = ws.chain_exits.iter_mut().find(|e| e.id == exit_id) else {
+                anyhow::bail!("chain exit '{exit_id}' not found");
+            };
+            exit.paused = paused;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn save_probe_settings(&self, probe: ProbeSettings) -> Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            ws.probe = probe;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn verify_exit_ip(&self, exit_id: &str) -> Result<ExitIpCheckResult> {
+        Ok(self.guard.verify_exit_ip(exit_id).await?)
+    }
+
+    async fn mutate_workspace<F>(&self, f: F) -> Result<ChainSnapshotView>
+    where
+        F: FnOnce(&mut ChainWorkspaceConfig) -> Result<()>,
+    {
+        let pool = load_asset_pool(&Config::profiles().await.latest_arc()).await?;
+        let mut candidate = self.workspace.read().await.clone();
+        f(&mut candidate)?;
+        let _ = compile_mode_2a(&candidate, &pool, self.probe_port)?;
+
+        persist_workspace(&candidate).await?;
+        *self.asset_pool.write().await = pool;
+        *self.workspace.write().await = candidate;
+
+        if matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
+            self.rebuild_from_current_profiles().await?;
+        } else {
+            let outcome = CoreManager::global().update_config_forced().await?;
+            if !outcome.is_valid() {
+                anyhow::bail!("core configuration validation failed: {outcome}");
+            }
+        }
+        self.sync_after_core_reload().await;
+        self.snapshot().await
+    }
+
+    async fn rebuild_from_current_profiles(&self) -> Result<()> {
+        let profiles = Config::profiles().await.latest_arc();
+        let pool = load_asset_pool(&profiles).await?;
+        let mut ws = self.workspace.read().await.clone();
+        let mut alerts = rebind_workspace(&mut ws, &pool);
+        let compiled = compile_mode_2a(&ws, &pool, self.probe_port)?;
+        alerts.extend(compiled.alerts.clone());
+        let mut stored = compiled;
+        stored.alerts = alerts;
+
+        *self.asset_pool.write().await = pool;
+        *self.workspace.write().await = ws;
+        *self.last_compilation.write().await = Some(stored);
+        Ok(())
+    }
+
+    fn start_telemetry_forwarder(&self) {
+        let token = self.lifecycle_token.lock().child_token();
+        let mut rx = self.guard.subscribe();
+        AsyncHandler::spawn(move || async move {
+            loop {
+                tokio::select! {
+                    () = token.cancelled() => return,
+                    res = rx.changed() => {
+                        if res.is_err() {
+                            return;
+                        }
+                        Handle::notify_chain_state_changed();
+                    }
+                }
+            }
+        });
+    }
+}
+
+singleton!(ChainRuntimeService, CHAIN_RUNTIME_SERVICE);

@@ -74,6 +74,10 @@ impl Handle {
         Self::send_event(FrontendEvent::ProfileUpdateCompleted { uid });
     }
 
+    pub fn notify_chain_state_changed() {
+        Self::send_event(FrontendEvent::ChainStateChanged);
+    }
+
     pub fn notice(status: NoticeStatus, message: impl Into<Arc<str>>) {
         Self::send_event(FrontendEvent::NoticeMessage {
             status,

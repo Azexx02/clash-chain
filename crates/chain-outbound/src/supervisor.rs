@@ -84,8 +84,19 @@ impl GuardSupervisor {
         active_exit_ids: &BTreeSet<String>,
         interval_secs: u64,
     ) {
-        self.stop().await;
         let token = CancellationToken::new();
+        self.restart_with_token(engine, active_exit_ids, interval_secs, token)
+            .await;
+    }
+
+    pub async fn restart_with_token<G: MihomoGateway + 'static, C: Clock + 'static>(
+        &self,
+        engine: Arc<ExitGuardEngine<G, C>>,
+        active_exit_ids: &BTreeSet<String>,
+        interval_secs: u64,
+        token: CancellationToken,
+    ) {
+        self.stop().await;
         *self.cancel.lock().await = Some(token.clone());
 
         let delay_secs = interval_secs.max(5);

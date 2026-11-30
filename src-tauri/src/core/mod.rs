@@ -1,6 +1,8 @@
 pub mod auto_backup;
 pub mod autostart;
 pub mod backup;
+pub mod chain_gateway;
+pub mod chain_runtime;
 pub mod hotkey;
 pub mod lightweight;
 pub mod listener;

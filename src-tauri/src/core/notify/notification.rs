@@ -35,6 +35,7 @@ pub enum FrontendEvent<'a> {
         state: crate::core::runstate::RunStateView,
     },
     PendingFailuresChanged,
+    ChainStateChanged,
     #[cfg(target_os = "linux")]
     ThemeChanged {
         theme: tauri::Theme,
@@ -408,6 +409,7 @@ fn sample_frontend_events(uid: &str) -> Vec<(FrontendEvent<'_>, &'static str, se
             "verge://pending-failures-changed",
             json!(null),
         ),
+        (FrontendEvent::ChainStateChanged, "chain://state-changed", json!(null)),
         (
             FrontendEvent::ProfileChanged {
                 current_profile_id: uid,
@@ -460,6 +462,7 @@ frontend_events! {
     profile_completed: ProfileUpdatePayload = "profile-update-completed", FrontendEvent::ProfileUpdateCompleted { uid } => ProfileUpdatePayload { uid: uid.to_string() };
     run_state: crate::core::runstate::RunStateView = "verge://run-state-changed", FrontendEvent::RunStateChanged { state } => state;
     pending_failures: () = "verge://pending-failures-changed", FrontendEvent::PendingFailuresChanged => ();
+    chain_state: () = "chain://state-changed", FrontendEvent::ChainStateChanged => ();
 }
 
 #[derive(serde::Serialize, specta::Type)]

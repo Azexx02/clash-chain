@@ -90,6 +90,7 @@ async fn resolve_setup() {
         init_silent_updater(),
     );
 
+    crate::core::chain_runtime::ChainRuntimeService::global().init().await;
     Handle::refresh_clash();
     refresh_tray_menu().await;
     resolve_done();
