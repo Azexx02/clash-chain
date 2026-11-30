@@ -29,7 +29,7 @@ import {
 import { normalizeCommandError } from '@/api/tauri'
 import { useTopologyStore } from '@/stores/topologyStore'
 
-export type LoadState =
+type LoadState =
   | { status: 'loading' }
   | { status: 'ready' }
   | { status: 'error'; reason: string }

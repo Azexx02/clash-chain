@@ -1,0 +1,230 @@
+import { RefreshCw, Terminal } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+
+import {
+  type ConnectionAuditItem,
+  type Layer1Claim,
+  fetchActiveConnectionsAudit,
+} from '@/api/chain'
+import { fetchClashLogs } from '@/api/routing'
+import { normalizeCommandError } from '@/api/tauri'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AuditConnectionsTable } from '@/features/audit/AuditConnectionsTable'
+import { useRoutingStore } from '@/stores/routingStore'
+import { useTopologyStore } from '@/stores/topologyStore'
+
+interface LogEntry {
+  seq: number
+  text: string
+}
+
+export function AuditFeature() {
+  const routing = useRoutingStore((s) => s.routing)
+  const saveRouting = useRoutingStore((s) => s.saveRouting)
+  const chainExits = useTopologyStore((s) => s.chainExits)
+  const selectedExitId = useTopologyStore((s) => s.selectedExitId)
+  const subscriptions = useTopologyStore((s) => s.subscriptions)
+
+  const [connections, setConnections] = useState<ConnectionAuditItem[]>([])
+  const [logs, setLogs] = useState<LogEntry[]>([])
+  const [query, setQuery] = useState('')
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [items, entries] = await Promise.all([
+        fetchActiveConnectionsAudit(),
+        fetchClashLogs(),
+      ])
+      setConnections(items)
+      setLogs(entries.map((text, seq) => ({ seq, text })))
+      setErrorMsg(null)
+    } catch (error) {
+      setErrorMsg(normalizeCommandError(error))
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const [items, entries] = await Promise.all([
+          fetchActiveConnectionsAudit(),
+          fetchClashLogs(),
+        ])
+        if (active) {
+          setConnections(items)
+          setLogs(entries.map((text, seq) => ({ seq, text })))
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMsg(normalizeCommandError(error))
+        }
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true)
+    try {
+      await loadAll()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const quickLock = useCallback(
+    async (kind: 'process' | 'domain', value: string) => {
+      if (!routing || !value.trim()) {
+        return
+      }
+      const targetExit =
+        chainExits.find((e) => e.id === selectedExitId) ?? chainExits[0] ?? null
+      const fallbackNode = subscriptions[0]?.nodes[0] ?? null
+      if (!targetExit && !fallbackNode) {
+        setErrorMsg('当前没有任何固定出口或普通节点可供强锁')
+        return
+      }
+      const claim: Layer1Claim = {
+        id: `claim_${Date.now().toString(36)}`,
+        name: `审计强锁 ${value.trim()}`,
+        enabled: true,
+        matchRule:
+          kind === 'process'
+            ? { type: 'process', value: value.trim() }
+            : { type: 'domain', value: value.trim() },
+        target: targetExit
+          ? { kind: 'chainExit', exit_id: targetExit.id }
+          : { kind: 'regularNode', node: fallbackNode! },
+        failPolicy: targetExit ? 'fail_closed' : 'fail_open',
+      }
+      const ok = await saveRouting({
+        ...routing,
+        layer1Claims: [...routing.layer1Claims, claim],
+      })
+      if (ok) {
+        setNoticeMsg(
+          `已写入第 1 层强锁：${kind === 'process' ? '进程' : '域名'} ${value.trim()} → ${targetExit ? targetExit.displayName : fallbackNode?.displayName}`,
+        )
+      }
+    },
+    [routing, chainExits, selectedExitId, subscriptions, saveRouting],
+  )
+
+  const filtered = useMemo(() => {
+    const lower = query.trim().toLowerCase()
+    if (!lower) {
+      return connections
+    }
+    return connections.filter(
+      (c) =>
+        c.process.toLowerCase().includes(lower) ||
+        c.host.toLowerCase().includes(lower) ||
+        c.outboundLabel.toLowerCase().includes(lower) ||
+        c.destinationIp.toLowerCase().includes(lower),
+    )
+  }, [connections, query])
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold text-foreground">
+            连接审计与日志
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            核查实时连接命中的分流层级、真实出站链路与出口 IP，一键下发第 1
+            层强锁
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={refreshing}
+          onClick={() => {
+            void handleManualRefresh()
+          }}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          <span>{refreshing ? '刷新中…' : '刷新数据'}</span>
+        </Button>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/15 px-3.5 py-2 text-xs text-destructive">
+          读取失败：{errorMsg}
+        </div>
+      )}
+      {noticeMsg && (
+        <div className="rounded-lg border border-success/40 bg-success/15 px-3.5 py-2 text-xs text-success">
+          {noticeMsg}
+        </div>
+      )}
+
+      <Tabs defaultValue="audit">
+        <TabsList>
+          <TabsTrigger value="audit">
+            连接归属审计 ({filtered.length})
+          </TabsTrigger>
+          <TabsTrigger value="logs">内核日志 ({logs.length})</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="audit">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-4">
+              <CardTitle>活跃连接归属表</CardTitle>
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="过滤进程、域名或出口…"
+                className="h-8 w-64 text-xs"
+              />
+            </CardHeader>
+            <CardContent>
+              <AuditConnectionsTable
+                data={filtered}
+                onQuickLock={(kind, value) => {
+                  void quickLock(kind, value)
+                }}
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="logs">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Terminal className="h-4 w-4 text-primary" />
+                <span>mihomo 内核日志流</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="h-96 overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed text-foreground">
+                {logs.length === 0 ? (
+                  <span className="text-muted-foreground">
+                    暂无内核日志输出
+                  </span>
+                ) : (
+                  logs.map((entry) => (
+                    <div key={entry.seq} className="break-all">
+                      {entry.text}
+                    </div>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}

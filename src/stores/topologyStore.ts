@@ -13,7 +13,7 @@ import {
 import { normalizeCommandError } from '@/api/tauri'
 import { useTelemetryStore } from '@/stores/telemetryStore'
 
-export type MutationState =
+type MutationState =
   | { status: 'idle' }
   | { status: 'saving' }
   | { status: 'error'; reason: string }
