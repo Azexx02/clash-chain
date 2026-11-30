@@ -1,7 +1,5 @@
 import { Activity, MonitorCog, Palette, Shield } from 'lucide-react'
-import { useState } from 'react'
 
-import type { ProbeSettings } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -11,121 +9,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Input, Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { ProbeBudgetSettings } from '@/features/settings/ProbeBudgetSettings'
 import { useRoutingStore } from '@/stores/routingStore'
 import { type ThemePreference, useThemeStore } from '@/stores/themeStore'
-
-function ProbeSettingsForm({
-  probe,
-  probePort,
-  onSave,
-}: {
-  probe: ProbeSettings
-  probePort: number
-  onSave: (next: ProbeSettings) => Promise<boolean>
-}) {
-  const [enabled, setEnabled] = useState(probe.enabled)
-  const [intervalText, setIntervalText] = useState(
-    String(probe.guardIntervalSecs),
-  )
-  const [ipEchoUrl, setIpEchoUrl] = useState(probe.ipEchoUrl)
-  const [targetsText, setTargetsText] = useState(probe.targets.join('\n'))
-  const [saving, setSaving] = useState(false)
-  const [savedFlag, setSavedFlag] = useState(false)
-
-  const handleSave = async () => {
-    const parsedSecs = Number.parseInt(intervalText, 10)
-    const guardIntervalSecs =
-      Number.isFinite(parsedSecs) && parsedSecs >= 10 ? parsedSecs : 60
-    const targets = targetsText
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter((s) => s !== '')
-    setSaving(true)
-    setSavedFlag(false)
-    try {
-      const ok = await onSave({
-        ...probe,
-        enabled,
-        guardIntervalSecs,
-        targets,
-        ipEchoUrl: ipEchoUrl.trim() || probe.ipEchoUrl,
-      })
-      if (ok) {
-        setSavedFlag(true)
-      }
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-4 text-xs">
-      <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3.5 py-2.5">
-        <div>
-          <p className="text-sm font-medium text-foreground">
-            启用 Guard 守护与端到端探测
-          </p>
-          <p className="text-xs text-muted-foreground">
-            内置专用探测监听器端口：{probePort} · 休眠与暂停出口维持 0 探测
-          </p>
-        </div>
-        <Switch checked={enabled} onCheckedChange={setEnabled} />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <span className="font-medium text-foreground">
-            Guard 巡检间隔（秒，最小 10s）
-          </span>
-          <Input
-            type="number"
-            min={10}
-            value={intervalText}
-            onChange={(e) => setIntervalText(e.target.value)}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <span className="font-medium text-foreground">
-            真实出口 IP Echo 服务地址
-          </span>
-          <Input
-            value={ipEchoUrl}
-            onChange={(e) => setIpEchoUrl(e.target.value)}
-            placeholder="https://api.ipify.org"
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <span className="font-medium text-foreground">
-          多目标连通性验证端点 (每行一个 URL)
-        </span>
-        <Textarea
-          value={targetsText}
-          onChange={(e) => setTargetsText(e.target.value)}
-          className="min-h-24 font-mono text-xs"
-        />
-      </div>
-
-      <div className="flex items-center justify-end gap-3">
-        {savedFlag && (
-          <span className="text-xs text-success">探测配置已应用</span>
-        )}
-        <Button
-          size="sm"
-          disabled={saving}
-          onClick={() => {
-            void handleSave()
-          }}
-        >
-          {saving ? '保存中…' : '保存探测策略'}
-        </Button>
-      </div>
-    </div>
-  )
-}
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: 'system', label: '跟随系统' },
@@ -136,6 +23,7 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
 export function SettingsFeature() {
   const probe = useRoutingStore((s) => s.probe)
   const probePort = useRoutingStore((s) => s.probePort)
+  const budget = useRoutingStore((s) => s.budget)
   const verge = useRoutingStore((s) => s.verge)
   const clashInfo = useRoutingStore((s) => s.clashInfo)
   const runtimeState = useRoutingStore((s) => s.runtimeState)
@@ -150,7 +38,7 @@ export function SettingsFeature() {
       <div>
         <h1 className="text-lg font-semibold text-foreground">设置</h1>
         <p className="text-xs text-muted-foreground">
-          管理本机入口接管、纯净 DNS 约束、Guard 探测策略与界面主题
+          管理本机入口接管、纯净 DNS 约束、Guard/Ranker 预算策略与界面主题
         </p>
       </div>
 
@@ -205,22 +93,24 @@ export function SettingsFeature() {
               <span>纯净 DNS 托管策略</span>
             </CardTitle>
             <CardDescription>
-              L0 阶段禁用 Fake-IP，消除订阅 DNS 污染与虚 IP 干扰
+              禁用 Fake-IP 与第三方订阅 DNS 注入，消除虚 IP 对审计的干扰
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
             <p className="text-foreground">
               当前状态：
               <strong className="text-success">
-                增强直连真实 IP + 独立干净 DoH
+                redir-host（已禁用 Fake-IP）+ 独立干净 DoH
               </strong>
             </p>
             <p>
-              • 默认增强模式：仅对国内直连与规则匹配生效，禁止注入第三方订阅自带
-              dns / nameserver-policy。
+              • 所有 Mode 2A / Mode 2B 配置均强制丢弃第三方订阅自带{' '}
+              <code>dns:</code> 段，避免跨域泄漏。
             </p>
             <p>
-              • Fake-IP 已显式禁止，确保连接审计表与进程强锁展示真实目标 IP。
+              • 自动配置 <code>proxy-server-nameserver</code> 与{' '}
+              <code>direct-nameserver</code>
+              ，杜绝中继节点解析死锁并保证连接审计显示真实目标 IP。
             </p>
           </CardContent>
         </Card>
@@ -231,17 +121,18 @@ export function SettingsFeature() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-primary" />
-              <span>Guard 守护探测设置</span>
+              <span>Guard 守护、Ranker 剪枝与日预算设置</span>
             </CardTitle>
             <CardDescription>
-              多目标低成本探活与真实出口 IP 一致性校验策略
+              端到端吞吐测速、2 跳绕路剪枝阈值及两级每日流量硬顶控制
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <ProbeSettingsForm
+            <ProbeBudgetSettings
               key={JSON.stringify(probe)}
               probe={probe}
               probePort={probePort}
+              budget={budget}
               onSave={saveProbe}
             />
           </CardContent>

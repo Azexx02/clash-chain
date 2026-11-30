@@ -2,6 +2,7 @@
 #![deny(unused_must_use)]
 
 pub mod asset;
+pub mod budget;
 pub mod compiler;
 pub mod dag;
 pub mod emit;
@@ -13,6 +14,7 @@ pub mod mode2b;
 pub mod model;
 pub mod prober;
 pub mod prune;
+pub mod ranker;
 pub mod rebind;
 pub mod rules;
 pub mod scan_types;

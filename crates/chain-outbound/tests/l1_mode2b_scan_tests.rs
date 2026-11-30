@@ -108,101 +108,108 @@ impl Clock for MockClock {
     }
 }
 
-#[test]
-fn mode2b_preserves_primary_names_isolates_include_all_and_wraps_match() {
-    let pool = AssetPool::from_raw_yaml([("p1", "Primary", PRIMARY_YAML), ("s2", "Aux", AUX_YAML)]).unwrap();
-    let exit_node = pool.subscription("s2").unwrap().nodes[0].to_node_ref();
-    let primary_hk = pool.subscription("p1").unwrap().nodes[0].to_node_ref();
+const fn tp(ttfb_ms: u32, kbps: u32) -> ThroughputSample {
+    ThroughputSample {
+        ttfb_ms,
+        throughput_kbps: kbps,
+        bytes_transferred: 512_000,
+        elapsed_ms: 150,
+    }
+}
 
-    let workspace = ChainWorkspaceConfig {
-        version: 1,
+fn load_pool() -> AssetPool {
+    AssetPool::from_raw_yaml([("p1", "Primary", PRIMARY_YAML), ("s2", "Aux", AUX_YAML)]).unwrap()
+}
+
+fn single_exit_ws(
+    pool: &AssetPool,
+    relay_pool: RelayPoolConfig,
+    manual_route: ManualRouteConfig,
+) -> ChainWorkspaceConfig {
+    let exit_node = pool.subscription("s2").unwrap().nodes[0].to_node_ref();
+    ChainWorkspaceConfig {
         routing: ClientRoutingConfig {
-            mode: RoutingMode::Rule,
-            layer1_claims: vec![Layer1Claim {
-                id: "lock_stream".to_owned(),
-                name: "ForceStatic".to_owned(),
-                enabled: true,
-                match_rule: ClaimMatch::Domain("corp.internal".to_owned()),
-                target: ClaimTarget::ChainExit {
-                    exit_id: "exit_us".to_owned(),
-                },
-                fail_policy: FailPolicy::FailClosed,
-            }],
-            layer2_engine: Layer2Engine::PrimarySubscription {
-                primary_source_id: "p1".to_owned(),
-            },
-            default_outbound: OutboundTarget::PrimaryGroup {
-                group_name: "Streaming".to_owned(),
-            },
-            global_outbound: OutboundTarget::ChainExit {
+            default_outbound: OutboundTarget::ChainExit {
                 exit_id: "exit_us".to_owned(),
             },
+            ..ClientRoutingConfig::default()
         },
         chain_exits: vec![ChainExitConfig {
             id: "exit_us".to_owned(),
-            display_name: "US-Office".to_owned(),
+            display_name: "US".to_owned(),
             exit_node,
-            direct_to_exit: DirectToExitPolicy::FallbackOnly,
+            direct_to_exit: DirectToExitPolicy::Off,
             paused: false,
-            relay_pool: RelayPoolConfig {
-                tier_mode: RelayTierMode::Unified,
-                tier1_sources: vec![RelaySourceItem::Node { node: primary_hk }],
-                tier2_sources: Vec::new(),
-                exclude: Vec::new(),
-                max_per_entry: 2,
-            },
-            manual_route: ManualRouteConfig::default(),
+            relay_pool,
+            manual_route,
         }],
-        probe: ProbeSettings::default(),
+        ..ChainWorkspaceConfig::default()
+    }
+}
+
+#[test]
+fn mode2b_preserves_primary_names_isolates_include_all_and_wraps_match() {
+    let pool = load_pool();
+    let primary_hk = pool.subscription("p1").unwrap().nodes[0].to_node_ref();
+    let mut workspace = single_exit_ws(
+        &pool,
+        RelayPoolConfig {
+            tier_mode: RelayTierMode::Unified,
+            tier1_sources: vec![RelaySourceItem::Node { node: primary_hk }],
+            ..RelayPoolConfig::default()
+        },
+        ManualRouteConfig::default(),
+    );
+    workspace.routing = ClientRoutingConfig {
+        mode: RoutingMode::Rule,
+        layer1_claims: vec![Layer1Claim {
+            id: "lock_stream".to_owned(),
+            name: "ForceStatic".to_owned(),
+            enabled: true,
+            match_rule: ClaimMatch::Domain("corp.internal".to_owned()),
+            target: ClaimTarget::ChainExit {
+                exit_id: "exit_us".to_owned(),
+            },
+            fail_policy: FailPolicy::FailClosed,
+        }],
+        layer2_engine: Layer2Engine::PrimarySubscription {
+            primary_source_id: "p1".to_owned(),
+        },
+        default_outbound: OutboundTarget::PrimaryGroup {
+            group_name: "Streaming".to_owned(),
+        },
+        global_outbound: OutboundTarget::ChainExit {
+            exit_id: "exit_us".to_owned(),
+        },
     };
+    workspace.chain_exits[0].direct_to_exit = DirectToExitPolicy::FallbackOnly;
 
     let compiled = compile_workspace(&workspace, &pool, 17899).unwrap();
     assert_eq!(compiled.primary_select_groups, vec!["Streaming".to_owned()]);
 
-    let proxy_names: Vec<&str> = compiled
-        .config
-        .get("proxies")
-        .and_then(Value::as_sequence)
-        .unwrap()
+    let seq = |k| compiled.config.get(k).and_then(Value::as_sequence).unwrap();
+    let names: Vec<&str> = seq("proxies")
         .iter()
         .filter_map(|v| v.get("name").and_then(Value::as_str))
         .collect();
     // Primary HK-01 preserves exact name while Aux HK-01 gets namespaced to avoid collision.
-    assert!(proxy_names.contains(&"HK-01"));
-    assert!(proxy_names.contains(&"s2::HK-01"));
+    assert!(names.contains(&"HK-01") && names.contains(&"s2::HK-01"));
 
-    let groups = compiled
-        .config
-        .get("proxy-groups")
-        .and_then(Value::as_sequence)
-        .unwrap();
-    let streaming = groups
-        .iter()
-        .find(|g| g.get("name").and_then(Value::as_str) == Some("Streaming"))
-        .unwrap();
-    let streaming_proxies: Vec<&str> = streaming
-        .get("proxies")
-        .and_then(Value::as_sequence)
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(streaming_proxies.first().copied(), Some("_co.exit_us.sel"));
+    let groups = seq("proxy-groups");
+    let group = |name| {
+        groups
+            .iter()
+            .find(|g| g.get("name").and_then(Value::as_str) == Some(name))
+            .unwrap()
+    };
+    let streaming_first = group("Streaming")["proxies"].as_sequence().unwrap()[0].as_str();
+    assert_eq!(streaming_first, Some("_co.exit_us.sel"));
+    assert_eq!(
+        group("AutoBest").get("exclude-filter").and_then(Value::as_str),
+        Some("^_co\\.")
+    );
 
-    let autogroup = groups
-        .iter()
-        .find(|g| g.get("name").and_then(Value::as_str) == Some("AutoBest"))
-        .unwrap();
-    assert_eq!(autogroup.get("exclude-filter").and_then(Value::as_str), Some("^_co\\."));
-
-    let rules: Vec<&str> = compiled
-        .config
-        .get("rules")
-        .and_then(Value::as_sequence)
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
+    let rules: Vec<&str> = seq("rules").iter().filter_map(Value::as_str).collect();
     assert!(rules.contains(&"DOMAIN-SUFFIX,corp.internal,_co.exit_us.sel"));
     assert!(rules.contains(&"DOMAIN-SUFFIX,netflix.com,Streaming"));
     assert_eq!(rules.last().copied(), Some("MATCH,_co.default_outbound"));
@@ -210,35 +217,23 @@ fn mode2b_preserves_primary_names_isolates_include_all_and_wraps_match() {
 
 #[tokio::test]
 async fn funnel_scan_prunes_detour_and_admits_bridge_bypass() {
-    let pool = AssetPool::from_raw_yaml([("p1", "Primary", PRIMARY_YAML), ("s2", "Aux", AUX_YAML)]).unwrap();
+    let pool = load_pool();
     let hk = pool.subscription("p1").unwrap().nodes[0].to_node_ref();
     let sg = pool.subscription("p1").unwrap().nodes[1].to_node_ref();
-    let exit_node = pool.subscription("s2").unwrap().nodes[0].to_node_ref();
-
-    let workspace = ChainWorkspaceConfig {
-        chain_exits: vec![ChainExitConfig {
-            id: "exit_us".to_owned(),
-            display_name: "US".to_owned(),
-            exit_node,
-            direct_to_exit: DirectToExitPolicy::Off,
-            paused: false,
-            relay_pool: RelayPoolConfig {
-                tier_mode: RelayTierMode::Split2Tier,
-                tier1_sources: vec![
-                    RelaySourceItem::Node { node: hk.clone() },
-                    RelaySourceItem::Node { node: sg.clone() },
-                ],
-                tier2_sources: vec![
-                    RelaySourceItem::Node { node: sg.clone() },
-                    RelaySourceItem::Node { node: hk.clone() },
-                ],
-                exclude: Vec::new(),
-                max_per_entry: 2,
-            },
-            manual_route: ManualRouteConfig::default(),
-        }],
-        ..ChainWorkspaceConfig::default()
+    let relay_pool = RelayPoolConfig {
+        tier_mode: RelayTierMode::Split2Tier,
+        tier1_sources: vec![
+            RelaySourceItem::Node { node: hk.clone() },
+            RelaySourceItem::Node { node: sg.clone() },
+        ],
+        tier2_sources: vec![
+            RelaySourceItem::Node { node: sg.clone() },
+            RelaySourceItem::Node { node: hk.clone() },
+        ],
+        exclude: Vec::new(),
+        max_per_entry: 2,
     };
+    let workspace = single_exit_ws(&pool, relay_pool, ManualRouteConfig::default());
 
     let compiled = compile_workspace(&workspace, &pool, 17899).unwrap();
     let info = compiled.compiled_exits.get("exit_us").unwrap();
@@ -264,15 +259,10 @@ async fn funnel_scan_prunes_detour_and_admits_bridge_bypass() {
         delays.insert(p_hk_sg.obj_name.clone(), Ok(400)); // +300ms detour over HK(100) -> pruned!
         delays.insert(p_sg_hk.obj_name.clone(), Ok(220));
     }
-    gw.throughputs.lock().await.insert(
-        p_sg_hk.obj_name.clone(),
-        ThroughputSample {
-            ttfb_ms: 90,
-            throughput_kbps: 45_000,
-            bytes_transferred: 512_000,
-            elapsed_ms: 150,
-        },
-    );
+    gw.throughputs
+        .lock()
+        .await
+        .insert(p_sg_hk.obj_name.clone(), tp(90, 45_000));
     gw.ips
         .lock()
         .await
@@ -299,33 +289,15 @@ async fn funnel_scan_prunes_detour_and_admits_bridge_bypass() {
 
 #[tokio::test]
 async fn manual_primary_recovers_after_cooldown_and_three_healthy_checks() {
-    let pool = AssetPool::from_raw_yaml([("p1", "Primary", PRIMARY_YAML), ("s2", "Aux", AUX_YAML)]).unwrap();
+    let pool = load_pool();
     let hk = pool.subscription("p1").unwrap().nodes[0].to_node_ref();
     let sg = pool.subscription("p1").unwrap().nodes[1].to_node_ref();
-    let exit_node = pool.subscription("s2").unwrap().nodes[0].to_node_ref();
-
-    let workspace = ChainWorkspaceConfig {
-        routing: ClientRoutingConfig {
-            default_outbound: OutboundTarget::ChainExit {
-                exit_id: "exit_us".to_owned(),
-            },
-            ..ClientRoutingConfig::default()
-        },
-        chain_exits: vec![ChainExitConfig {
-            id: "exit_us".to_owned(),
-            display_name: "US".to_owned(),
-            exit_node,
-            direct_to_exit: DirectToExitPolicy::Off,
-            paused: false,
-            relay_pool: RelayPoolConfig::default(),
-            manual_route: ManualRouteConfig {
-                primary: Some(ManualPathSpec { hops: vec![hk.clone()] }),
-                backups: vec![ManualPathSpec { hops: vec![sg.clone()] }],
-                strict_manual_only: true,
-            },
-        }],
-        ..ChainWorkspaceConfig::default()
+    let manual = ManualRouteConfig {
+        primary: Some(ManualPathSpec { hops: vec![hk] }),
+        backups: vec![ManualPathSpec { hops: vec![sg] }],
+        strict_manual_only: true,
     };
+    let workspace = single_exit_ws(&pool, RelayPoolConfig::default(), manual);
 
     let compiled = compile_workspace(&workspace, &pool, 17899).unwrap();
     let info = compiled.compiled_exits.get("exit_us").unwrap();
@@ -334,15 +306,11 @@ async fn manual_primary_recovers_after_cooldown_and_three_healthy_checks() {
 
     let gw = Arc::new(L1MockGateway::default());
     let clock = Arc::new(MockClock(AtomicU64::new(1_000)));
-    gw.ips
-        .lock()
-        .await
-        .insert(primary_obj.clone(), "80.174.176.197".to_owned());
-    gw.ips
-        .lock()
-        .await
-        .insert(backup_obj.clone(), "80.174.176.197".to_owned());
     {
+        let mut ips = gw.ips.lock().await;
+        ips.insert(primary_obj.clone(), "80.174.176.197".to_owned());
+        ips.insert(backup_obj.clone(), "80.174.176.197".to_owned());
+        drop(ips);
         let mut delays = gw.delays.lock().await;
         delays.insert(primary_obj.clone(), Err("down".to_owned()));
         delays.insert(backup_obj.clone(), Ok(90));

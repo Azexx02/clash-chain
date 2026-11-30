@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 
 import {
+  type BudgetStatusView,
   type ChainSnapshot,
   type CompileAlert,
   type GlobalBypassWarning,
@@ -43,6 +44,7 @@ interface RoutingState {
   globalBypassWarning: GlobalBypassWarning | null
   probe: ProbeSettings | null
   probePort: number
+  budget: BudgetStatusView | null
   verge: VergeConfig | null
   profiles: ProfilesConfig | null
   runtimeState: RunStateView | null
@@ -69,6 +71,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
       globalBypassWarning: snapshot.globalBypassWarning,
       probe: snapshot.workspace.probe,
       probePort: snapshot.probePort,
+      budget: snapshot.budget,
       loadState: { status: 'ready' },
     })
     useTopologyStore.getState().applySnapshot(snapshot)
@@ -82,6 +85,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
       globalBypassWarning: snapshot.globalBypassWarning,
       probe: snapshot.workspace.probe,
       probePort: snapshot.probePort,
+      budget: snapshot.budget,
     })
   })
 
@@ -94,6 +98,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
     globalBypassWarning: null,
     probe: null,
     probePort: 17899,
+    budget: null,
     verge: null,
     profiles: null,
     runtimeState: null,

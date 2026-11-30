@@ -249,6 +249,13 @@ export type AutoProxy = {
   url: string
 }
 
+export type BudgetStatusView = {
+  perExitUsedBytes: { [key in string]: number }
+  perExitLimitBytes: number
+  globalUsedBytes: number
+  globalLimitBytes: number
+}
+
 export type ChainExitConfig =
   | ChainExitConfig_Serialize
   | ChainExitConfig_Deserialize
@@ -285,6 +292,7 @@ export type ChainSnapshotView_Deserialize = {
   alerts: CompileAlert_Deserialize[]
   globalBypassWarning?: GlobalBypassWarning | null
   probePort: number
+  budget: BudgetStatusView
 }
 
 export type ChainSnapshotView_Serialize = {
@@ -295,6 +303,7 @@ export type ChainSnapshotView_Serialize = {
   alerts: CompileAlert_Serialize[]
   globalBypassWarning: GlobalBypassWarning | null
   probePort: number
+  budget: BudgetStatusView
 }
 
 export type ChainWorkspaceConfig =

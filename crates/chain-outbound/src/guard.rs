@@ -1,3 +1,4 @@
+use crate::budget::BudgetLedger;
 use crate::compiler::CompilationOutput;
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
@@ -19,9 +20,12 @@ pub struct ExitGuardEngine<G, C = SystemClock> {
     pub(crate) gateway: Arc<G>,
     pub(crate) clock: Arc<C>,
     pub(crate) probe: RwLock<ProbeSettings>,
+    pub(crate) static_active_exit_ids: RwLock<BTreeSet<String>>,
+    pub(crate) primary_select_groups: RwLock<Vec<String>>,
     pub(crate) active_exit_ids: RwLock<BTreeSet<String>>,
     pub(crate) exits: RwLock<HashMap<String, Arc<Mutex<ExitGuardState>>>>,
     pub(crate) baselines: RwLock<HashMap<String, String>>,
+    pub(crate) budget: Mutex<BudgetLedger>,
     pub(crate) change_tx: watch::Sender<u64>,
 }
 
@@ -32,9 +36,12 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             gateway,
             clock,
             probe: RwLock::new(probe),
+            static_active_exit_ids: RwLock::new(BTreeSet::new()),
+            primary_select_groups: RwLock::new(Vec::new()),
             active_exit_ids: RwLock::new(BTreeSet::new()),
             exits: RwLock::new(HashMap::new()),
             baselines: RwLock::new(HashMap::new()),
+            budget: Mutex::new(BudgetLedger::default()),
             change_tx,
         }
     }
@@ -46,6 +53,8 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
 
     pub async fn sync_compilation(&self, compilation: &CompilationOutput, probe: ProbeSettings) {
         *self.probe.write().await = probe;
+        *self.static_active_exit_ids.write().await = compilation.active_exit_ids.clone();
+        *self.primary_select_groups.write().await = compilation.primary_select_groups.clone();
         *self.active_exit_ids.write().await = compilation.active_exit_ids.clone();
 
         let baselines = self.baselines.read().await;

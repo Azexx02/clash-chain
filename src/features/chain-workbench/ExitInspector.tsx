@@ -20,6 +20,8 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ExitScanDialog } from '@/features/chain-workbench/ExitScanDialog'
+import { formatBytes } from '@/lib/utils'
+import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
 
 interface ExitInspectorProps {
@@ -47,6 +49,8 @@ function ExitInspectorForm({
   onDeleteExit: (exitId: string) => Promise<boolean>
 }) {
   const telemetry = useExitTelemetry(exit.id)
+  const budget = useRoutingStore((s) => s.budget)
+  const exitUsedBytes = budget?.perExitUsedBytes[exit.id] ?? 0
   const [displayName, setDisplayName] = useState(exit.displayName)
   const [ipCheck, setIpCheck] = useState<ExitIpCheckResult | null>(null)
   const [checkingIp, setCheckingIp] = useState(false)
@@ -237,6 +241,22 @@ function ExitInspectorForm({
               {telemetry?.observedExitIp ?? '—'}
             </span>
           </div>
+          <div className="mt-1 flex justify-between gap-2">
+            <span className="text-muted-foreground">吞吐 / 今日探测预算</span>
+            <span className="font-mono text-foreground">
+              {telemetry?.lastThroughputKbps != null
+                ? `${(telemetry.lastThroughputKbps / 1024).toFixed(1)} Mbps`
+                : '—'}{' '}
+              · {formatBytes(exitUsedBytes)} /{' '}
+              {formatBytes(budget?.perExitLimitBytes ?? 50 * 1024 * 1024)}
+            </span>
+          </div>
+          {telemetry && telemetry.shortlist.length > 0 && (
+            <p className="mt-1 truncate text-muted-foreground">
+              短名单 ({telemetry.shortlist.length}):{' '}
+              {telemetry.shortlist.join(', ')}
+            </p>
+          )}
           {telemetry?.message && (
             <p className="mt-1 flex items-center gap-1 text-warning-foreground dark:text-warning">
               <ShieldAlert className="h-3 w-3 shrink-0" />

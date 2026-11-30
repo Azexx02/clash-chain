@@ -1,4 +1,5 @@
 import {
+  type BudgetStatusView,
   type ChainExitConfig_Serialize,
   type ChainSnapshotView_Serialize,
   type ClaimMatch,
@@ -47,6 +48,7 @@ export type ProbeSettings = ProbeSettings_Serialize
 export type RelaySourceItem = RelaySourceItem_Serialize
 
 export type {
+  BudgetStatusView,
   ClaimMatch,
   ClaimTarget,
   DirectToExitPolicy,

@@ -11,9 +11,9 @@ use crate::process::AsyncHandler;
 use crate::singleton;
 use anyhow::Result;
 use chain_outbound::{
-    AssetPool, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput, CompileAlert,
-    ExitGuardEngine, ExitIpCheckResult, ExitTelemetry, GlobalBypassWarning, GuardSupervisor, OutboundTarget,
-    ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace,
+    AssetPool, BudgetStatusView, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput,
+    CompileAlert, ExitGuardEngine, ExitIpCheckResult, ExitTelemetry, GlobalBypassWarning, GuardSupervisor,
+    OutboundTarget, ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace,
     validate_exit_dag_with_pool,
 };
 use clash_verge_logging::{Type, logging};
@@ -33,6 +33,7 @@ pub struct ChainSnapshotView {
     pub alerts: Vec<CompileAlert>,
     pub global_bypass_warning: Option<GlobalBypassWarning>,
     pub probe_port: u16,
+    pub budget: BudgetStatusView,
 }
 
 pub struct ChainRuntimeService {
@@ -152,14 +153,17 @@ impl ChainRuntimeService {
         let subscriptions = self.asset_pool.read().await.summaries();
         let compiled = self.last_compilation.read().await.clone();
         let telemetry = self.guard.snapshot_telemetry().await;
+        let active_from_guard = self.guard.active_exit_ids_snapshot().await;
+        let budget = self.guard.budget_status().await;
         let (active_exit_ids, alerts, global_bypass_warning) = compiled.map_or_else(
             || (Vec::new(), Vec::new(), None),
             |c| {
-                (
-                    c.active_exit_ids.into_iter().collect(),
-                    c.alerts,
-                    c.global_bypass_warning,
-                )
+                let ids: Vec<String> = if active_from_guard.is_empty() {
+                    c.active_exit_ids.into_iter().collect()
+                } else {
+                    active_from_guard.into_iter().collect()
+                };
+                (ids, c.alerts, c.global_bypass_warning)
             },
         );
 
@@ -171,6 +175,7 @@ impl ChainRuntimeService {
             alerts,
             global_bypass_warning,
             probe_port: self.probe_port,
+            budget,
         })
     }
 

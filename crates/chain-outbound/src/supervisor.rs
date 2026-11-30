@@ -1,3 +1,4 @@
+use crate::budget::ExitRankerState;
 use crate::compiler::CompiledExitInfo;
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
@@ -33,6 +34,7 @@ pub(crate) struct ExitGuardState {
     pub telemetry: ExitTelemetry,
     pub path_breakers: HashMap<String, PathBreaker>,
     pub entry_breakers: HashMap<String, u64>,
+    pub ranker: ExitRankerState,
 }
 
 impl ExitGuardState {
@@ -61,6 +63,7 @@ impl ExitGuardState {
             telemetry,
             path_breakers: HashMap::new(),
             entry_breakers: HashMap::new(),
+            ranker: ExitRankerState::default(),
         }
     }
 
@@ -109,21 +112,23 @@ impl GuardSupervisor {
         *self.cancel.lock().await = Some(token.clone());
 
         let delay_secs = interval_secs.max(5);
-        for exit_id in active_exit_ids {
-            let exit_id = exit_id.clone();
-            let engine = Arc::clone(&engine);
-            let child_token = token.child_token();
-            tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        () = child_token.cancelled() => return,
-                        () = tokio::time::sleep(Duration::from_secs(delay_secs)) => {
-                            let _ = engine.tick_exit(&exit_id).await;
+        let coordinator_engine = Arc::clone(&engine);
+        let coordinator_token = token.child_token();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = coordinator_token.cancelled() => return,
+                    () = tokio::time::sleep(Duration::from_secs(delay_secs)) => {
+                        let active_now = coordinator_engine.refresh_dynamic_active_set().await;
+                        for exit_id in active_now {
+                            let _ = coordinator_engine.tick_exit(&exit_id).await;
+                            let _ = coordinator_engine.rank_tick_exit(&exit_id).await;
                         }
                     }
                 }
-            });
-        }
+            }
+        });
+        let _ = active_exit_ids;
     }
 
     pub async fn stop(&self) {

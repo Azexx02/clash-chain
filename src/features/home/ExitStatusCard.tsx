@@ -5,7 +5,8 @@ import type { ChainExit, ExitRuntimeState } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { cn } from '@/lib/utils'
+import { cn, formatBytes } from '@/lib/utils'
+import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
@@ -50,6 +51,9 @@ export function ExitStatusCard({
   onSelect,
 }: ExitStatusCardProps) {
   const telemetry = useExitTelemetry(exit.id)
+  const exitUsedBytes = useRoutingStore(
+    (s) => s.budget?.perExitUsedBytes[exit.id] ?? 0,
+  )
   const verifyExitIp = useTopologyStore((s) => s.verifyExitIp)
   const [checking, setChecking] = useState(false)
 
@@ -101,12 +105,25 @@ export function ExitStatusCard({
         <p className="truncate text-xs text-muted-foreground">{hopsText}</p>
 
         <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-          <div className="flex items-center gap-2 font-mono text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-muted-foreground">
             <span>出口 IP: {telemetry?.observedExitIp ?? '未校验'}</span>
             {telemetry?.lastRttMs !== null &&
               telemetry?.lastRttMs !== undefined && (
                 <span>· {telemetry.lastRttMs} ms</span>
               )}
+            {telemetry?.lastThroughputKbps !== null &&
+              telemetry?.lastThroughputKbps !== undefined && (
+                <span>
+                  ·{' '}
+                  {telemetry.lastThroughputKbps >= 1024
+                    ? `${(telemetry.lastThroughputKbps / 1024).toFixed(1)} Mbps`
+                    : `${telemetry.lastThroughputKbps} Kbps`}
+                </span>
+              )}
+            {telemetry && telemetry.shortlist.length > 0 && (
+              <span>· 候选 {telemetry.shortlist.length}</span>
+            )}
+            <span>· 探测消耗 {formatBytes(exitUsedBytes)}</span>
           </div>
           <Button
             variant="outline"
