@@ -2,7 +2,8 @@ use super::{CmdResult, StringifyErr as _, coded_error};
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
 use chain_outbound::{
-    ChainExitConfig, ClientRoutingConfig, ExitIpCheckResult, OutboundTarget, ProbeSettings, RoutingMode,
+    ChainExitConfig, ClaimMatch, ClientRoutingConfig, ExitIpCheckResult, Layer2Engine, ManualScanReport,
+    OutboundTarget, PrimaryGroupView, ProbeSettings, RoutingMode,
 };
 use std::collections::HashMap;
 use tauri_plugin_mihomo::models::Connection;
@@ -109,6 +110,49 @@ pub async fn save_probe_settings(probe: ProbeSettings) -> CmdResult<ChainSnapsho
 
 #[tauri::command]
 #[specta::specta]
+pub async fn scan_chain_exit(exit_id: String) -> CmdResult<ManualScanReport> {
+    ChainRuntimeService::global()
+        .scan_exit(&exit_id)
+        .await
+        .map_err(|e| coded_error("CHAIN_SCAN_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_chain_scan(exit_id: String) -> CmdResult<()> {
+    ChainRuntimeService::global().cancel_scan(&exit_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn apply_chain_exit_path(exit_id: String, path_obj: String) -> CmdResult<ChainSnapshotView> {
+    ChainRuntimeService::global()
+        .apply_scanned_path(&exit_id, &path_obj)
+        .await
+        .map_err(|e| coded_error("CHAIN_PATH_APPLY_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_primary_subscription_groups() -> CmdResult<Vec<PrimaryGroupView>> {
+    ChainRuntimeService::global()
+        .primary_groups()
+        .await
+        .map_err(|e| coded_error("CHAIN_PRIMARY_GROUPS_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn select_primary_group_proxy(group_name: String, proxy_name: String) -> CmdResult<()> {
+    ChainRuntimeService::global()
+        .select_primary_group_node(&group_name, &proxy_name)
+        .await
+        .map_err(|e| coded_error("CHAIN_PRIMARY_SELECT_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_active_connections_audit() -> CmdResult<Vec<ConnectionAuditItem>> {
     let snapshot = ChainRuntimeService::global().snapshot().await.stringify_err()?;
     let connections = Handle::mihomo().get_connections().await.stringify_err()?;
@@ -150,7 +194,7 @@ fn map_connection_audit(
         .and_then(|id| snapshot.telemetry.get(id))
         .and_then(|t| t.observed_exit_ip.clone());
 
-    let matched_layer = classify_matched_layer(&conn, &snapshot.workspace.routing.mode);
+    let matched_layer = classify_matched_layer(&conn, snapshot);
     let host = if conn.metadata.host.is_empty() {
         conn.metadata.destination_ip.clone()
     } else {
@@ -175,20 +219,38 @@ fn map_connection_audit(
     }
 }
 
-fn classify_matched_layer(conn: &Connection, mode: &RoutingMode) -> String {
-    if *mode == RoutingMode::Global {
+fn classify_matched_layer(conn: &Connection, snapshot: &ChainSnapshotView) -> String {
+    if snapshot.workspace.routing.mode == RoutingMode::Global {
         return "global".to_owned();
     }
     if conn.rule == "Match" {
         return "layer3_default".to_owned();
     }
-    if conn.chains.iter().any(|c| c == "DIRECT") && conn.rule_payload.contains("/8")
+    if (conn.chains.iter().any(|c| c == "DIRECT") && conn.rule_payload.contains("/8"))
         || conn.rule_payload.contains("192.168.")
     {
         return "system_bypass".to_owned();
     }
-    if conn.rule == "GeoSite" || conn.rule == "GeoIP" {
-        return "layer2_builtin".to_owned();
+    let hit_claim = snapshot
+        .workspace
+        .routing
+        .layer1_claims
+        .iter()
+        .filter(|c| c.enabled)
+        .any(|c| match &c.match_rule {
+            ClaimMatch::Process(p) => p.eq_ignore_ascii_case(&conn.metadata.process),
+            ClaimMatch::Domain(d) => conn.rule_payload.contains(d.as_str()) || conn.metadata.host.contains(d.as_str()),
+            ClaimMatch::Ip(ip) => conn.rule_payload.contains(ip.as_str()),
+            ClaimMatch::ServicePack(_) => conn.rule == "DomainSuffix",
+        });
+    if hit_claim {
+        return "layer1_claim".to_owned();
     }
-    "layer1_claim".to_owned()
+    if matches!(
+        snapshot.workspace.routing.layer2_engine,
+        Layer2Engine::PrimarySubscription { .. }
+    ) {
+        return "layer2_primary".to_owned();
+    }
+    "layer2_builtin".to_owned()
 }

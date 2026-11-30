@@ -23,6 +23,9 @@ function isSameOutbound(a: OutboundTarget, b: OutboundTarget): boolean {
   if (a.kind === 'chainExit' && b.kind === 'chainExit') {
     return a.exit_id === b.exit_id
   }
+  if (a.kind === 'primaryGroup' && b.kind === 'primaryGroup') {
+    return a.group_name === b.group_name
+  }
   if (a.kind === 'regularNode' && b.kind === 'regularNode') {
     return (
       a.node.sourceId === b.node.sourceId &&

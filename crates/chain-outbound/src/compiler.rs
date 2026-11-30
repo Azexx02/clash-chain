@@ -1,14 +1,12 @@
-use crate::asset::AssetPool;
+use crate::asset::{AssetPool, SubscriptionAsset};
 use crate::dag::{CompiledPath, validate_exit_dag_with_pool};
-use crate::emit::{
-    assemble_mihomo_mapping, build_default_outbound_group, build_global_group, build_physical_proxies,
-    build_probe_group, emit_path_proxies, select_group,
-};
+use crate::emit::{build_physical_proxies, emit_path_proxies, select_group};
 use crate::error::ChainError;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
+use crate::mode2b::finalize_config_output;
 use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, Layer2Engine, OutboundTarget, RoutingMode};
 use crate::prune::build_exit_paths;
-use crate::rules::{build_managed_dns, build_mode_2a_rules, collect_active_exit_ids, describe_outbound_label};
+use crate::rules::{collect_active_exit_ids, describe_outbound_label};
 use crate::telemetry::{AlertSeverity, CompileAlert, GlobalBypassWarning};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -21,6 +19,7 @@ pub struct CompiledExitInfo {
     pub paths: Vec<CompiledPath>,
     pub default_path_obj: String,
     pub relay_names: Vec<String>,
+    pub relay_probes: Vec<(String, String)>,
     pub paused: bool,
     pub strict_manual_only: bool,
     pub healthy: bool,
@@ -32,6 +31,7 @@ pub struct CompilationOutput {
     pub active_exit_ids: BTreeSet<String>,
     pub compiled_exits: HashMap<String, CompiledExitInfo>,
     pub desired_selections: Vec<(String, String)>,
+    pub primary_select_groups: Vec<String>,
     pub alerts: Vec<CompileAlert>,
     pub global_bypass_warning: Option<GlobalBypassWarning>,
 }
@@ -46,23 +46,24 @@ pub fn compile_mode_2a(
         Layer2Engine::PrimarySubscription { .. }
     ) {
         return Err(ChainError::UnsupportedEngine {
-            reason: "PrimarySubscription (Mode 2B) is scheduled for L1; use Builtin (Mode 2A) in L0".to_owned(),
+            reason: "PrimarySubscription (Mode 2B) requires compile_workspace".to_owned(),
         });
     }
+    compile_workspace(workspace, pool, probe_port)
+}
 
-    let mut seen_exit_ids = HashSet::new();
-    for exit in &workspace.chain_exits {
-        if !seen_exit_ids.insert(exit.id.as_str()) {
-            return Err(ChainError::DuplicateExitId {
-                exit_id: exit.id.clone(),
-            });
-        }
-        validate_exit_dag_with_pool(exit, pool)?;
-    }
+pub fn compile_workspace(
+    workspace: &ChainWorkspaceConfig,
+    pool: &AssetPool,
+    probe_port: u16,
+) -> Result<CompilationOutput, ChainError> {
+    validate_workspace_exits(workspace, pool)?;
+    let mut alerts = Vec::new();
+    let primary_sub = resolve_primary_subscription(workspace, pool, &mut alerts);
+    let primary_id = primary_sub.map(|sub| sub.source_id.as_str());
 
     let active_exit_ids = collect_active_exit_ids(workspace);
-    let mut alerts = Vec::new();
-    let mut compiled_proxies = build_physical_proxies(pool);
+    let mut compiled_proxies = build_physical_proxies(pool, primary_id);
     let mut proxy_groups = Vec::new();
     let mut compiled_exits = HashMap::new();
     let mut healthy_exits = HashSet::new();
@@ -76,6 +77,7 @@ pub fn compile_mode_2a(
             exit,
             pool,
             active_exit_ids.contains(&exit.id),
+            primary_id,
             &mut compiled_proxies,
             &mut proxy_groups,
             &mut probe_members,
@@ -88,40 +90,18 @@ pub fn compile_mode_2a(
         compiled_exits.insert(exit.id.clone(), info);
     }
 
-    let visible_outbounds = build_visible_outbounds(&workspace.chain_exits, &compiled_exits, pool);
-    let default_target = resolve_outbound_target(
-        &workspace.routing.default_outbound,
-        &healthy_exits,
+    let (config, primary_select_groups) = finalize_config_output(
+        workspace,
         pool,
-        &mut alerts,
-        "DEFAULT_OUTBOUND_FAIL_CLOSED",
-    );
-    let global_target = resolve_outbound_target(
-        &workspace.routing.global_outbound,
-        &healthy_exits,
-        pool,
-        &mut alerts,
-        "GLOBAL_OUTBOUND_FAIL_CLOSED",
-    );
-
-    proxy_groups.push(build_default_outbound_group(&visible_outbounds, &default_target));
-    proxy_groups.push(build_global_group(&visible_outbounds, &global_target));
-    proxy_groups.push(build_probe_group(probe_members, pool));
-
-    desired_selections.push((
-        format!("{RESERVED_OBJECT_PREFIX}default_outbound"),
-        default_target.clone(),
-    ));
-    desired_selections.push(("GLOBAL".to_owned(), global_target));
-
-    let rules = build_mode_2a_rules(workspace, pool, &healthy_exits, &default_target, &mut alerts);
-    let config = assemble_mihomo_mapping(
-        workspace.routing.mode,
         probe_port,
+        primary_sub,
         compiled_proxies,
         proxy_groups,
-        build_managed_dns(pool),
-        rules,
+        probe_members,
+        &compiled_exits,
+        &healthy_exits,
+        &mut desired_selections,
+        &mut alerts,
     );
     let global_bypass_warning = detect_global_bypass_warning(workspace, &exit_names);
 
@@ -130,15 +110,54 @@ pub fn compile_mode_2a(
         active_exit_ids,
         compiled_exits,
         desired_selections,
+        primary_select_groups,
         alerts,
         global_bypass_warning,
     })
 }
 
+fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) -> Result<(), ChainError> {
+    let mut seen_exit_ids = HashSet::new();
+    for exit in &workspace.chain_exits {
+        if !seen_exit_ids.insert(exit.id.as_str()) {
+            return Err(ChainError::DuplicateExitId {
+                exit_id: exit.id.clone(),
+            });
+        }
+        validate_exit_dag_with_pool(exit, pool)?;
+    }
+    Ok(())
+}
+
+fn resolve_primary_subscription<'a>(
+    workspace: &ChainWorkspaceConfig,
+    pool: &'a AssetPool,
+    alerts: &mut Vec<CompileAlert>,
+) -> Option<&'a SubscriptionAsset> {
+    let Layer2Engine::PrimarySubscription { primary_source_id } = &workspace.routing.layer2_engine else {
+        return None;
+    };
+    let found = pool.subscription(primary_source_id);
+    if found.is_none() {
+        alerts.push(CompileAlert {
+            code: "PRIMARY_SUBSCRIPTION_MISSING".to_owned(),
+            severity: AlertSeverity::Warning,
+            message: format!(
+                "Primary subscription '{primary_source_id}' not found; fell back to Builtin Mode 2A rules"
+            ),
+            exit_id: None,
+            claim_id: None,
+        });
+    }
+    found
+}
+
+#[allow(clippy::too_many_arguments)]
 fn compile_single_exit(
     exit: &ChainExitConfig,
     pool: &AssetPool,
     is_active: bool,
+    primary_source_id: Option<&str>,
     compiled_proxies: &mut Vec<Value>,
     proxy_groups: &mut Vec<Value>,
     probe_members: &mut Vec<String>,
@@ -179,17 +198,20 @@ fn compile_single_exit(
     let mut path_objs = Vec::with_capacity(paths.len());
     let mut relay_names_seen = HashSet::new();
     let mut relay_names = Vec::new();
+    let mut relay_probes = Vec::new();
     for path in &paths {
-        emit_path_proxies(path, exit_phys, pool, compiled_proxies);
+        emit_path_proxies(path, exit_phys, pool, primary_source_id, compiled_proxies);
         path_objs.push(path.obj_name.clone());
         if is_active {
             probe_members.push(path.obj_name.clone());
         }
         for hop in &path.hops {
-            if let Some(hop_phys) = pool.find_node(hop)
-                && relay_names_seen.insert(hop_phys.namespaced_name.clone())
-            {
-                relay_names.push(hop_phys.namespaced_name.clone());
+            if let Some(hop_phys) = pool.find_node(hop) {
+                let effective = hop_phys.effective_proxy_name(primary_source_id);
+                if relay_names_seen.insert(effective.clone()) {
+                    relay_names.push(effective.clone());
+                    relay_probes.push((hop_phys.entry_domain.clone(), effective));
+                }
             }
         }
     }
@@ -207,6 +229,7 @@ fn compile_single_exit(
         paths,
         default_path_obj,
         relay_names,
+        relay_probes,
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: true,
@@ -221,57 +244,10 @@ fn empty_unhealthy_exit(exit: &ChainExitConfig, selector_group: String) -> Compi
         paths: Vec::new(),
         default_path_obj: "REJECT".to_owned(),
         relay_names: Vec::new(),
+        relay_probes: Vec::new(),
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: false,
-    }
-}
-
-fn build_visible_outbounds(
-    exits: &[ChainExitConfig],
-    compiled_exits: &HashMap<String, CompiledExitInfo>,
-    pool: &AssetPool,
-) -> Vec<String> {
-    let mut members = Vec::new();
-    for exit in exits {
-        if let Some(info) = compiled_exits.get(&exit.id)
-            && info.healthy
-        {
-            members.push(info.selector_group.clone());
-        }
-    }
-    for node in pool.all_nodes() {
-        members.push(node.namespaced_name.clone());
-    }
-    members.push("DIRECT".to_owned());
-    members
-}
-
-fn resolve_outbound_target(
-    target: &OutboundTarget,
-    healthy_exits: &HashSet<String>,
-    pool: &AssetPool,
-    alerts: &mut Vec<CompileAlert>,
-    code: &str,
-) -> String {
-    match target {
-        OutboundTarget::ChainExit { exit_id } => {
-            if healthy_exits.contains(exit_id) {
-                return format!("{RESERVED_OBJECT_PREFIX}{exit_id}.sel");
-            }
-            alerts.push(CompileAlert {
-                code: code.to_owned(),
-                severity: AlertSeverity::Error,
-                message: format!("Selected fixed exit '{exit_id}' is unavailable; sealed to REJECT"),
-                exit_id: Some(exit_id.clone()),
-                claim_id: None,
-            });
-            "REJECT".to_owned()
-        }
-        OutboundTarget::RegularNode { node } => pool
-            .find_node(node)
-            .map_or_else(|| "DIRECT".to_owned(), |phys| phys.namespaced_name.clone()),
-        OutboundTarget::Direct => "DIRECT".to_owned(),
     }
 }
 

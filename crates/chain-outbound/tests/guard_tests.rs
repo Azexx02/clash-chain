@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use async_trait::async_trait;
+use chain_outbound::ThroughputSample;
 use chain_outbound::guard::{Clock, ExitGuardEngine, MihomoGateway};
 use chain_outbound::model::{
     ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, DirectToExitPolicy, Layer2Engine, ManualPathSpec,
@@ -75,6 +76,21 @@ impl MihomoGateway for MockGateway {
                 detail: format!("no mock IP for {path_obj}"),
             }),
         }
+    }
+
+    async fn measure_throughput(
+        &self,
+        _path_obj: &str,
+        _url: &str,
+        _duration_ms: u64,
+        _max_bytes: usize,
+    ) -> Result<ThroughputSample, ChainError> {
+        Ok(ThroughputSample {
+            ttfb_ms: 80,
+            throughput_kbps: 20_000,
+            bytes_transferred: 512 * 1024,
+            elapsed_ms: 200,
+        })
     }
 }
 

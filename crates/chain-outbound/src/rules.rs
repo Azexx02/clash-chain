@@ -8,7 +8,7 @@ use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 
-const LAN_RULES: &[&str] = &[
+pub(crate) const LAN_RULES: &[&str] = &[
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
@@ -24,8 +24,7 @@ pub fn build_managed_dns(pool: &AssetPool) -> Mapping {
     let mut dns = Mapping::new();
     dns.insert(Value::from("enable"), Value::from(true));
     dns.insert(Value::from("ipv6"), Value::from(false));
-    dns.insert(Value::from("enhanced-mode"), Value::from("fake-ip"));
-    dns.insert(Value::from("fake-ip-range"), Value::from("198.18.0.1/16"));
+    dns.insert(Value::from("enhanced-mode"), Value::from("redir-host"));
     dns.insert(Value::from("respect-rules"), Value::from(true));
     dns.insert(
         Value::from("default-nameserver"),
@@ -61,18 +60,7 @@ pub fn build_mode_2a_rules(
     default_outbound_target: &str,
     alerts: &mut Vec<CompileAlert>,
 ) -> Vec<String> {
-    let mut rules = Vec::new();
-    rules.push(format!("IN-NAME,_co_probe_in,{RESERVED_OBJECT_PREFIX}probe_sel"));
-    for lan in LAN_RULES {
-        rules.push((*lan).to_owned());
-    }
-
-    for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
-        let target = resolve_claim_target(claim, pool, healthy_exits, default_outbound_target, alerts);
-        for rule_prefix in expand_claim_match(&claim.match_rule) {
-            rules.push(format!("{rule_prefix},{target}"));
-        }
-    }
+    let mut rules = build_rule_preamble(workspace, pool, healthy_exits, default_outbound_target, None, alerts);
 
     if let Layer2Engine::Builtin {
         cn_direct,
@@ -97,6 +85,36 @@ pub fn build_mode_2a_rules(
     }
 
     rules.push(format!("MATCH,{RESERVED_OBJECT_PREFIX}default_outbound"));
+    rules
+}
+
+pub(crate) fn build_rule_preamble(
+    workspace: &ChainWorkspaceConfig,
+    pool: &AssetPool,
+    healthy_exits: &HashSet<String>,
+    default_outbound_target: &str,
+    primary_source_id: Option<&str>,
+    alerts: &mut Vec<CompileAlert>,
+) -> Vec<String> {
+    let mut rules = Vec::new();
+    rules.push(format!("IN-NAME,_co_probe_in,{RESERVED_OBJECT_PREFIX}probe_sel"));
+    for lan in LAN_RULES {
+        rules.push((*lan).to_owned());
+    }
+
+    for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
+        let target = resolve_claim_target(
+            claim,
+            pool,
+            healthy_exits,
+            default_outbound_target,
+            primary_source_id,
+            alerts,
+        );
+        for rule_prefix in expand_claim_match(&claim.match_rule) {
+            rules.push(format!("{rule_prefix},{target}"));
+        }
+    }
     rules
 }
 
@@ -130,6 +148,7 @@ pub fn describe_outbound_label(target: &OutboundTarget, exit_names: &HashMap<Str
             .get(exit_id)
             .map_or_else(|| format!("🔒 {exit_id}"), |name| format!("🔒 {name}")),
         OutboundTarget::RegularNode { node } => node.display_name.clone(),
+        OutboundTarget::PrimaryGroup { group_name } => group_name.clone(),
         OutboundTarget::Direct => "DIRECT".to_owned(),
     }
 }
@@ -139,6 +158,7 @@ fn resolve_claim_target(
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
+    primary_source_id: Option<&str>,
     alerts: &mut Vec<CompileAlert>,
 ) -> String {
     match &claim.target {
@@ -159,7 +179,7 @@ fn resolve_claim_target(
         }
         ClaimTarget::RegularNode { node } => {
             if let Some(physical) = pool.find_node(node) {
-                return physical.namespaced_name.clone();
+                return physical.effective_proxy_name(primary_source_id);
             }
             apply_claim_fail_policy(
                 claim,

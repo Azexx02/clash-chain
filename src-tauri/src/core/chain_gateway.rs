@@ -1,9 +1,10 @@
 use crate::config::IProfiles;
+use crate::core::chain_scan::stream_throughput_sample;
 use crate::core::handle::Handle;
 use crate::utils::dirs;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use chain_outbound::{AssetPool, ChainError, ChainWorkspaceConfig, MihomoGateway, SubscriptionAsset};
+use chain_outbound::{AssetPool, ChainError, ChainWorkspaceConfig, MihomoGateway, SubscriptionAsset, ThroughputSample};
 use serde_yaml_ng::{Mapping, Value};
 use std::net::{IpAddr, TcpListener};
 use std::path::PathBuf;
@@ -115,6 +116,23 @@ impl MihomoGateway for TauriMihomoGateway {
         }
         Ok(ip_text)
     }
+
+    async fn measure_throughput(
+        &self,
+        path_obj: &str,
+        url: &str,
+        duration_ms: u64,
+        max_bytes: usize,
+    ) -> Result<ThroughputSample, ChainError> {
+        let _guard = self.probe_lock.lock().await;
+        Handle::mihomo()
+            .select_node_for_group("_co.probe_sel", path_obj)
+            .await
+            .map_err(|err| ChainError::IpProbe {
+                detail: format!("failed to point _co.probe_sel at '{path_obj}': {err}"),
+            })?;
+        stream_throughput_sample(self.probe_port, path_obj, url, duration_ms, max_bytes).await
+    }
 }
 
 pub(crate) fn allocate_probe_port() -> u16 {
@@ -189,6 +207,13 @@ pub(crate) fn overlay_compiled_mapping(base: &mut Mapping, compiled: &Mapping) {
     for key in ["mode", "proxies", "proxy-groups", "dns", "rules"] {
         if let Some(val) = compiled.get(key) {
             base.insert(Value::from(key), val.clone());
+        }
+    }
+    for opt_key in ["proxy-providers", "rule-providers"] {
+        if let Some(val) = compiled.get(opt_key) {
+            base.insert(Value::from(opt_key), val.clone());
+        } else {
+            base.remove(opt_key);
         }
     }
     let mut listeners: Vec<Value> = base

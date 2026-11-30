@@ -4,6 +4,7 @@ use crate::core::chain_gateway::{
     TauriMihomoGateway, allocate_probe_port, load_asset_pool, overlay_compiled_mapping, persist_workspace,
     read_workspace_from_disk,
 };
+use crate::core::chain_scan::ScanRegistry;
 use crate::core::manager::RunningMode;
 use crate::core::notify::{Refresh, announce, handle::Handle};
 use crate::process::AsyncHandler;
@@ -12,7 +13,7 @@ use anyhow::Result;
 use chain_outbound::{
     AssetPool, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput, CompileAlert,
     ExitGuardEngine, ExitIpCheckResult, ExitTelemetry, GlobalBypassWarning, GuardSupervisor, OutboundTarget,
-    ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_mode_2a, rebind_workspace,
+    ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace,
     validate_exit_dag_with_pool,
 };
 use clash_verge_logging::{Type, logging};
@@ -36,11 +37,12 @@ pub struct ChainSnapshotView {
 
 pub struct ChainRuntimeService {
     probe_port: u16,
-    workspace: RwLock<ChainWorkspaceConfig>,
+    pub(crate) workspace: RwLock<ChainWorkspaceConfig>,
     asset_pool: RwLock<AssetPool>,
-    last_compilation: RwLock<Option<CompilationOutput>>,
-    guard: Arc<ExitGuardEngine<TauriMihomoGateway, SystemClock>>,
+    pub(crate) last_compilation: RwLock<Option<CompilationOutput>>,
+    pub(crate) guard: Arc<ExitGuardEngine<TauriMihomoGateway, SystemClock>>,
     supervisor: GuardSupervisor,
+    pub(crate) scans: ScanRegistry,
     lifecycle_token: parking_lot::Mutex<CancellationToken>,
 }
 
@@ -57,6 +59,7 @@ impl ChainRuntimeService {
             last_compilation: RwLock::new(None),
             guard,
             supervisor: GuardSupervisor::new(),
+            scans: ScanRegistry::default(),
             lifecycle_token: parking_lot::Mutex::new(CancellationToken::new()),
         }
     }
@@ -85,7 +88,7 @@ impl ChainRuntimeService {
         let pool = load_asset_pool(profiles).await?;
         let mut workspace = self.workspace.read().await.clone();
         let mut alerts = rebind_workspace(&mut workspace, &pool);
-        let compiled = compile_mode_2a(&workspace, &pool, self.probe_port)?;
+        let compiled = compile_workspace(&workspace, &pool, self.probe_port)?;
         alerts.extend(compiled.alerts.clone());
 
         let mut stored_compiled = compiled.clone();
@@ -275,7 +278,7 @@ impl ChainRuntimeService {
         let pool = load_asset_pool(&Config::profiles().await.latest_arc()).await?;
         let mut candidate = self.workspace.read().await.clone();
         f(&mut candidate)?;
-        let _ = compile_mode_2a(&candidate, &pool, self.probe_port)?;
+        let _ = compile_workspace(&candidate, &pool, self.probe_port)?;
 
         persist_workspace(&candidate).await?;
         *self.asset_pool.write().await = pool;
@@ -298,7 +301,7 @@ impl ChainRuntimeService {
         let pool = load_asset_pool(&profiles).await?;
         let mut ws = self.workspace.read().await.clone();
         let mut alerts = rebind_workspace(&mut ws, &pool);
-        let compiled = compile_mode_2a(&ws, &pool, self.probe_port)?;
+        let compiled = compile_workspace(&ws, &pool, self.probe_port)?;
         alerts.extend(compiled.alerts.clone());
         let mut stored = compiled;
         stored.alerts = alerts;

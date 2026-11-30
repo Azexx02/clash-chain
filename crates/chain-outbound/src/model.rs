@@ -198,6 +198,9 @@ pub enum OutboundTarget {
     RegularNode {
         node: NodeRef,
     },
+    PrimaryGroup {
+        group_name: String,
+    },
     #[default]
     Direct,
 }
@@ -221,6 +224,13 @@ pub struct ProbeSettings {
     pub guard_interval_secs: u64,
     pub targets: Vec<String>,
     pub ip_echo_url: String,
+    pub throughput_probe_url: String,
+    pub probe_duration_ms: u64,
+    pub max_download_kb: u32,
+    pub per_exit_daily_budget_mb: u32,
+    pub global_daily_budget_mb: u32,
+    pub max_2hop_rtt_ms: u32,
+    pub max_detour_ms: i32,
 }
 
 impl Default for ProbeSettings {
@@ -233,6 +243,13 @@ impl Default for ProbeSettings {
                 "https://www.gstatic.com/generate_204".to_owned(),
             ],
             ip_echo_url: "https://api.ipify.org".to_owned(),
+            throughput_probe_url: "https://speed.cloudflare.com/__down?bytes=1048576".to_owned(),
+            probe_duration_ms: 2500,
+            max_download_kb: 1024,
+            per_exit_daily_budget_mb: 50,
+            global_daily_budget_mb: 80,
+            max_2hop_rtt_ms: 650,
+            max_detour_ms: 150,
         }
     }
 }

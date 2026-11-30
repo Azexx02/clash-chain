@@ -16,8 +16,11 @@ import {
   type Layer1Claim_Serialize,
   type Layer2Engine_Serialize,
   type ManualPathSpec,
+  type ManualScanReport_Serialize,
   type NodeRef,
   type OutboundTarget,
+  type PathScanEntry_Serialize,
+  type PrimaryGroupView_Serialize,
   type ProbeSettings_Serialize,
   type RelaySourceItem_Serialize,
   type RelayTierMode,
@@ -37,6 +40,9 @@ export type ExitIpCheckResult = ExitIpCheckResult_Serialize
 export type ExitTelemetry = ExitTelemetry_Serialize
 export type Layer1Claim = Layer1Claim_Serialize
 export type Layer2Engine = Layer2Engine_Serialize
+export type ManualScanReport = ManualScanReport_Serialize
+export type PathScanEntry = PathScanEntry_Serialize
+export type PrimaryGroupView = PrimaryGroupView_Serialize
 export type ProbeSettings = ProbeSettings_Serialize
 export type RelaySourceItem = RelaySourceItem_Serialize
 
@@ -104,4 +110,32 @@ export function saveProbeSettings(
 
 export function fetchActiveConnectionsAudit(): Promise<ConnectionAuditItem[]> {
   return invokeSafe(() => commands.getActiveConnectionsAudit())
+}
+
+export function scanChainExit(exitId: string): Promise<ManualScanReport> {
+  return invokeSafe(() => commands.scanChainExit(exitId))
+}
+
+export function cancelChainScan(exitId: string): Promise<null> {
+  return invokeSafe(() => commands.cancelChainScan(exitId))
+}
+
+export function applyChainExitPath(
+  exitId: string,
+  pathObj: string,
+): Promise<ChainSnapshot> {
+  return invokeSafe(() => commands.applyChainExitPath(exitId, pathObj))
+}
+
+export function getPrimarySubscriptionGroups(): Promise<PrimaryGroupView[]> {
+  return invokeSafe(() => commands.getPrimarySubscriptionGroups())
+}
+
+export function selectPrimaryGroupProxy(
+  groupName: string,
+  proxyName: string,
+): Promise<null> {
+  return invokeSafe(() =>
+    commands.selectPrimaryGroupProxy(groupName, proxyName),
+  )
 }

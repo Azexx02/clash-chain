@@ -221,6 +221,24 @@ export const commands = {
     __TAURI_INVOKE<ConnectionAuditItem_Serialize[]>(
       'get_active_connections_audit',
     ),
+  scanChainExit: (exitId: string) =>
+    __TAURI_INVOKE<ManualScanReport_Serialize>('scan_chain_exit', { exitId }),
+  cancelChainScan: (exitId: string) =>
+    __TAURI_INVOKE<null>('cancel_chain_scan', { exitId }),
+  applyChainExitPath: (exitId: string, pathObj: string) =>
+    __TAURI_INVOKE<ChainSnapshotView_Serialize>('apply_chain_exit_path', {
+      exitId,
+      pathObj,
+    }),
+  getPrimarySubscriptionGroups: () =>
+    __TAURI_INVOKE<PrimaryGroupView_Serialize[]>(
+      'get_primary_subscription_groups',
+    ),
+  selectPrimaryGroupProxy: (groupName: string, proxyName: string) =>
+    __TAURI_INVOKE<null>('select_primary_group_proxy', {
+      groupName,
+      proxyName,
+    }),
 }
 
 /* Types */
@@ -541,6 +559,8 @@ export type ExitTelemetry_Deserialize = {
   baselineExitIp?: string | null
   observedExitIp?: string | null
   lastRttMs?: number | null
+  lastThroughputKbps?: number | null
+  shortlist?: string[]
   consecutiveFailures: number
   brokenPaths: string[]
   lastCheckTs?: number | null
@@ -557,6 +577,8 @@ export type ExitTelemetry_Serialize = {
   baselineExitIp: string | null
   observedExitIp: string | null
   lastRttMs: number | null
+  lastThroughputKbps: number | null
+  shortlist: string[]
   consecutiveFailures: number
   brokenPaths: string[]
   lastCheckTs: number | null
@@ -940,6 +962,26 @@ export type ManualRouteConfig_Serialize = {
   strictManualOnly: boolean
 }
 
+export type ManualScanReport =
+  | ManualScanReport_Serialize
+  | ManualScanReport_Deserialize
+
+export type ManualScanReport_Deserialize = {
+  exitId: string
+  cancelled: boolean
+  totalBytesUsed: number
+  recommendedPathId?: string | null
+  entries: PathScanEntry_Deserialize[]
+}
+
+export type ManualScanReport_Serialize = {
+  exitId: string
+  cancelled: boolean
+  totalBytesUsed: number
+  recommendedPathId: string | null
+  entries: PathScanEntry_Serialize[]
+}
+
 export type NetworkInterfaceView =
   | NetworkInterfaceView_Serialize
   | NetworkInterfaceView_Deserialize
@@ -1001,6 +1043,7 @@ export type NoticeStatus =
 export type OutboundTarget =
   | { kind: 'chainExit'; exit_id: string }
   | { kind: 'regularNode'; node: NodeRef }
+  | { kind: 'primaryGroup'; group_name: string }
   | { kind: 'direct' }
 
 export type PathOrigin =
@@ -1009,6 +1052,40 @@ export type PathOrigin =
   | 'auto1_hop'
   | 'auto2_hop'
   | 'direct'
+
+export type PathScanEntry = PathScanEntry_Serialize | PathScanEntry_Deserialize
+
+export type PathScanEntry_Deserialize = {
+  pathId: string
+  objName: string
+  origin: PathOrigin
+  hops: string[]
+  rttMs?: number | null
+  singleHopRttMs?: number | null
+  detourMs?: number | null
+  prunedReason?: string | null
+  bridgeBypass: boolean
+  ttfbMs?: number | null
+  throughputKbps?: number | null
+  observedExitIp?: string | null
+  score: number
+}
+
+export type PathScanEntry_Serialize = {
+  pathId: string
+  objName: string
+  origin: PathOrigin
+  hops: string[]
+  rttMs: number | null
+  singleHopRttMs: number | null
+  detourMs: number | null
+  prunedReason: string | null
+  bridgeBypass: boolean
+  ttfbMs: number | null
+  throughputKbps: number | null
+  observedExitIp: string | null
+  score: number
+}
 
 export type PendingAction =
   | 'install'
@@ -1142,6 +1219,24 @@ export type PrfSelected_Serialize = {
   now: string | null
 }
 
+export type PrimaryGroupView =
+  | PrimaryGroupView_Serialize
+  | PrimaryGroupView_Deserialize
+
+export type PrimaryGroupView_Deserialize = {
+  name: string
+  groupType: string
+  now?: string | null
+  all: string[]
+}
+
+export type PrimaryGroupView_Serialize = {
+  name: string
+  groupType: string
+  now: string | null
+  all: string[]
+}
+
 export type ProbeSettings = ProbeSettings_Serialize | ProbeSettings_Deserialize
 
 export type ProbeSettings_Deserialize = {
@@ -1149,6 +1244,13 @@ export type ProbeSettings_Deserialize = {
   guardIntervalSecs?: number
   targets?: string[]
   ipEchoUrl?: string
+  throughputProbeUrl?: string
+  probeDurationMs?: number
+  maxDownloadKb?: number
+  perExitDailyBudgetMb?: number
+  globalDailyBudgetMb?: number
+  max2hopRttMs?: number
+  maxDetourMs?: number
 }
 
 export type ProbeSettings_Serialize = {
@@ -1156,6 +1258,13 @@ export type ProbeSettings_Serialize = {
   guardIntervalSecs: number
   targets: string[]
   ipEchoUrl: string
+  throughputProbeUrl: string
+  probeDurationMs: number
+  maxDownloadKb: number
+  perExitDailyBudgetMb: number
+  globalDailyBudgetMb: number
+  max2hopRttMs: number
+  maxDetourMs: number
 }
 
 export type ProfileCreate = ProfileCreate_Serialize | ProfileCreate_Deserialize

@@ -5,14 +5,20 @@ use crate::model::RoutingMode;
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::HashSet;
 
-pub(crate) fn build_physical_proxies(pool: &AssetPool) -> Vec<Value> {
+pub(crate) fn build_physical_proxies(pool: &AssetPool, primary_source_id: Option<&str>) -> Vec<Value> {
     pool.all_nodes()
         .into_iter()
-        .map(|node| Value::Mapping(node.raw_mapping.clone()))
+        .map(|node| Value::Mapping(node.mapping_for(primary_source_id)))
         .collect()
 }
 
-pub(crate) fn emit_path_proxies(path: &CompiledPath, exit_phys: &PhysicalNode, pool: &AssetPool, out: &mut Vec<Value>) {
+pub(crate) fn emit_path_proxies(
+    path: &CompiledPath,
+    exit_phys: &PhysicalNode,
+    pool: &AssetPool,
+    primary_source_id: Option<&str>,
+    out: &mut Vec<Value>,
+) {
     match path.hops.as_slice() {
         [] => {
             let mut m = exit_phys.raw_mapping.clone();
@@ -26,7 +32,7 @@ pub(crate) fn emit_path_proxies(path: &CompiledPath, exit_phys: &PhysicalNode, p
             m.insert(Value::from("name"), Value::from(path.obj_name.clone()));
             m.insert(
                 Value::from("dialer-proxy"),
-                Value::from(r1_phys.namespaced_name.clone()),
+                Value::from(r1_phys.effective_proxy_name(primary_source_id)),
             );
             out.push(Value::Mapping(m));
         }
@@ -40,7 +46,7 @@ pub(crate) fn emit_path_proxies(path: &CompiledPath, exit_phys: &PhysicalNode, p
             hop2.insert(Value::from("name"), Value::from(r2_obj.clone()));
             hop2.insert(
                 Value::from("dialer-proxy"),
-                Value::from(r1_phys.namespaced_name.clone()),
+                Value::from(r1_phys.effective_proxy_name(primary_source_id)),
             );
             out.push(Value::Mapping(hop2));
 

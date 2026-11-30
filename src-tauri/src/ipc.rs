@@ -105,6 +105,11 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::verify_chain_exit_ip,
             cmd::save_probe_settings,
             cmd::get_active_connections_audit,
+            cmd::scan_chain_exit,
+            cmd::cancel_chain_scan,
+            cmd::apply_chain_exit_path,
+            cmd::get_primary_subscription_groups,
+            cmd::select_primary_group_proxy,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         .dangerously_cast_bigints_to_number()

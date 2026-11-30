@@ -3,7 +3,10 @@ use crate::dag::CompiledPath;
 use crate::error::ChainError;
 pub use crate::gateway::{Clock, MihomoGateway, SystemClock};
 use crate::model::ProbeSettings;
-use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_path_broken, running_state, trip_breakers};
+use crate::supervisor::{
+    ExitGuardState, apply_active_path_meta, diagnose_distinct_entry_fault, is_path_broken, running_state,
+    trip_breakers, try_recover_manual_primary,
+};
 use crate::telemetry::{ExitIpCheckResult, ExitRuntimeState, ExitTelemetry, FreezeReason, PathOrigin};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -13,13 +16,13 @@ const MAX_FAILURE_THRESHOLD: u32 = 2;
 const PROBE_TIMEOUT_MS: u32 = 5_000;
 
 pub struct ExitGuardEngine<G, C = SystemClock> {
-    gateway: Arc<G>,
-    clock: Arc<C>,
-    probe: RwLock<ProbeSettings>,
-    active_exit_ids: RwLock<BTreeSet<String>>,
-    exits: RwLock<HashMap<String, Arc<Mutex<ExitGuardState>>>>,
-    baselines: RwLock<HashMap<String, String>>,
-    change_tx: watch::Sender<u64>,
+    pub(crate) gateway: Arc<G>,
+    pub(crate) clock: Arc<C>,
+    pub(crate) probe: RwLock<ProbeSettings>,
+    pub(crate) active_exit_ids: RwLock<BTreeSet<String>>,
+    pub(crate) exits: RwLock<HashMap<String, Arc<Mutex<ExitGuardState>>>>,
+    pub(crate) baselines: RwLock<HashMap<String, String>>,
+    pub(crate) change_tx: watch::Sender<u64>,
 }
 
 impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
@@ -161,8 +164,8 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .await
         {
             Ok(rtt) => {
-                self.handle_probe_success(&mut state, &active, rtt, &probe.ip_echo_url)
-                    .await;
+                self.handle_probe_success(&mut state, &active, rtt, &probe, &target_url, now)
+                    .await?;
             }
             Err(_) => {
                 state.telemetry.consecutive_failures += 1;
@@ -183,13 +186,15 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         state: &mut ExitGuardState,
         active: &CompiledPath,
         rtt: u32,
-        ip_echo_url: &str,
-    ) {
+        probe: &ProbeSettings,
+        target_url: &str,
+        now: u64,
+    ) -> Result<(), ChainError> {
         state.telemetry.consecutive_failures = 0;
         state.telemetry.last_rtt_ms = Some(rtt);
         state.telemetry.message = None;
         if state.telemetry.baseline_exit_ip.is_none()
-            && let Ok(ip) = self.gateway.fetch_exit_ip(&active.obj_name, ip_echo_url).await
+            && let Ok(ip) = self.gateway.fetch_exit_ip(&active.obj_name, &probe.ip_echo_url).await
         {
             self.baselines
                 .write()
@@ -199,6 +204,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             state.telemetry.observed_exit_ip = Some(ip);
         }
         state.telemetry.state = running_state(active, state.active_path_idx > 0);
+        try_recover_manual_primary(self.gateway.as_ref(), state, probe, target_url, now).await
     }
 
     async fn handle_hard_failure(
@@ -229,6 +235,8 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                 .select_group_proxy(&state.info.selector_group, &candidate.obj_name)
                 .await?;
             state.active_path_idx = idx;
+            state.last_failover_ts = Some(now);
+            state.primary_recovery_streak = 0;
             state.telemetry.consecutive_failures = 0;
             apply_active_path_meta(&mut state.telemetry, &candidate);
             state.telemetry.state = if matches!(candidate.origin, PathOrigin::ManualPrimary | PathOrigin::ManualBackup)
@@ -256,7 +264,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         }
 
         let target_url = active_target_url(probe, state.target_idx);
-        let reason = self.diagnose_fault(&state.info.relay_names, &target_url).await;
+        let reason = diagnose_distinct_entry_fault(self.gateway.as_ref(), &state.info.relay_probes, &target_url).await;
         state.telemetry.state = ExitRuntimeState::Frozen { reason: reason.clone() };
         state.telemetry.message = Some(match reason {
             FreezeReason::ExitUnreachable => "Relay reachable, fixed exit unreachable; switch exit manually".to_owned(),
@@ -309,21 +317,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         Ok(None)
     }
 
-    async fn diagnose_fault(&self, relay_names: &[String], target_url: &str) -> FreezeReason {
-        for relay in relay_names.iter().take(2) {
-            if self
-                .gateway
-                .delay_proxy(relay, target_url, PROBE_TIMEOUT_MS)
-                .await
-                .is_ok()
-            {
-                return FreezeReason::ExitUnreachable;
-            }
-        }
-        FreezeReason::NetworkOrRelayDown
-    }
-
-    fn bump_revision(&self) {
+    pub(crate) fn bump_revision(&self) {
         let next = self.change_tx.borrow().wrapping_add(1);
         let _ = self.change_tx.send(next);
     }

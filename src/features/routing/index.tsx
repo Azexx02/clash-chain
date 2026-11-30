@@ -18,9 +18,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { BuiltinLayer2Editor } from '@/features/routing/BuiltinLayer2Editor'
 import { ClaimFormDialog } from '@/features/routing/ClaimFormDialog'
+import { Mode2BPanel } from '@/features/routing/Mode2BPanel'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
@@ -48,82 +49,6 @@ function formatClaimTarget(
       : `固定出口 · ${target.exit_id}`
   }
   return `普通节点 · ${target.node.displayName}`
-}
-
-function BuiltinLayer2Editor({
-  engine,
-  saving,
-  onSave,
-}: {
-  engine: Extract<Layer2Engine, { type: 'builtin' }>
-  saving: boolean
-  onSave: (next: Layer2Engine) => Promise<void>
-}) {
-  const [cnDirect, setCnDirect] = useState(engine.cn_direct)
-  const [directText, setDirectText] = useState(engine.custom_direct.join('\n'))
-  const [rejectText, setRejectText] = useState(engine.custom_reject.join('\n'))
-
-  const parseLines = (raw: string) =>
-    raw
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line !== '')
-
-  const handleSave = () => {
-    void onSave({
-      type: 'builtin',
-      cn_direct: cnDirect,
-      custom_direct: parseLines(directText),
-      custom_reject: parseLines(rejectText),
-    })
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3.5 py-2.5">
-        <div>
-          <p className="text-sm font-medium text-foreground">
-            中国大陆 IP / 常见域名直连 (GEOSITE:CN + GEOIP:CN)
-          </p>
-          <p className="text-xs text-muted-foreground">
-            在未命中第 1 层强锁的前提下，保证国内流量低延迟直连
-          </p>
-        </div>
-        <Switch checked={cnDirect} onCheckedChange={setCnDirect} />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-foreground">
-            自定义直连规则 / 域名 / CIDR (每行一条)
-          </span>
-          <Textarea
-            value={directText}
-            onChange={(e) => setDirectText(e.target.value)}
-            placeholder={'internal.corp\n10.0.0.0/8'}
-            className="min-h-28 font-mono text-xs"
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-foreground">
-            自定义阻断规则 (REJECT，每行一条)
-          </span>
-          <Textarea
-            value={rejectText}
-            onChange={(e) => setRejectText(e.target.value)}
-            placeholder={'ads.example.com'}
-            className="min-h-28 font-mono text-xs"
-          />
-        </div>
-      </div>
-
-      <div className="flex justify-end">
-        <Button size="sm" disabled={saving} onClick={handleSave}>
-          {saving ? '保存中…' : '保存第 2 层规则配置'}
-        </Button>
-      </div>
-    </div>
-  )
 }
 
 export function RoutingFeature() {
@@ -269,14 +194,66 @@ export function RoutingFeature() {
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-primary" />
-            <span>第 2 层：内置通用分流引擎 (Mode 2A)</span>
-          </CardTitle>
-          <CardDescription>
-            忽略机场自带的分流策略，完全由本软件编排直连、阻断与默认出站流水线
-          </CardDescription>
+        <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-4">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-primary" />
+              <span>
+                {routing.layer2Engine.type === 'builtin'
+                  ? '第 2 层：内置通用分流引擎 (Mode 2A)'
+                  : '第 2 层：主订阅策略组兼容 (Mode 2B)'}
+              </span>
+            </CardTitle>
+            <CardDescription>
+              {routing.layer2Engine.type === 'builtin'
+                ? '忽略机场自带的分流策略，完全由本软件编排直连、阻断与默认出站流水线'
+                : '保留单一主订阅原 rules 与 select 分组，固定出口自动注入顶部且不破坏第 1 层强锁'}
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-1 rounded-md border border-border bg-muted p-0.5">
+            <Button
+              size="sm"
+              variant={
+                routing.layer2Engine.type === 'builtin' ? 'default' : 'ghost'
+              }
+              disabled={saving}
+              onClick={() => {
+                if (routing.layer2Engine.type !== 'builtin') {
+                  void handleSaveLayer2({
+                    type: 'builtin',
+                    cn_direct: true,
+                    custom_direct: [],
+                    custom_reject: [],
+                  })
+                }
+              }}
+            >
+              Mode 2A 纯净
+            </Button>
+            <Button
+              size="sm"
+              variant={
+                routing.layer2Engine.type === 'primarySubscription'
+                  ? 'default'
+                  : 'ghost'
+              }
+              disabled={saving || subscriptions.length === 0}
+              onClick={() => {
+                const firstSub = subscriptions[0]?.sourceId
+                if (
+                  firstSub &&
+                  routing.layer2Engine.type !== 'primarySubscription'
+                ) {
+                  void handleSaveLayer2({
+                    type: 'primarySubscription',
+                    primary_source_id: firstSub,
+                  })
+                }
+              }}
+            >
+              Mode 2B 兼容
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           {routing.layer2Engine.type === 'builtin' ? (
@@ -287,11 +264,18 @@ export function RoutingFeature() {
               onSave={handleSaveLayer2}
             />
           ) : (
-            <p className="text-xs text-muted-foreground">
-              当前配置为单主订阅接管模式（Source:{' '}
-              {routing.layer2Engine.primary_source_id}），L0 阶段仅开放 Mode 2A
-              内置引擎编辑。
-            </p>
+            <Mode2BPanel
+              key={routing.layer2Engine.primary_source_id}
+              primarySourceId={routing.layer2Engine.primary_source_id}
+              subscriptions={subscriptions}
+              saving={saving}
+              onSelectPrimarySource={(sourceId) => {
+                void handleSaveLayer2({
+                  type: 'primarySubscription',
+                  primary_source_id: sourceId,
+                })
+              }}
+            />
           )}
         </CardContent>
       </Card>

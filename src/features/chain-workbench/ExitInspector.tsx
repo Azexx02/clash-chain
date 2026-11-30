@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { ExitScanDialog } from '@/features/chain-workbench/ExitScanDialog'
 import { useExitTelemetry } from '@/stores/telemetryStore'
 
 interface ExitInspectorProps {
@@ -275,6 +276,8 @@ function ExitInspectorForm({
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </div>
+
+        <ExitScanDialog exit={exit} />
       </div>
     </div>
   )

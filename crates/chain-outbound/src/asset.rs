@@ -20,6 +20,32 @@ pub struct PhysicalNode {
 
 impl PhysicalNode {
     #[must_use]
+    pub fn effective_proxy_name(&self, primary_source_id: Option<&str>) -> String {
+        let is_primary = primary_source_id == Some(self.source_id.as_str());
+        if is_primary
+            && !self.raw_name.starts_with(RESERVED_OBJECT_PREFIX)
+            && !matches!(
+                self.raw_name.as_str(),
+                "DIRECT" | "REJECT" | "GLOBAL" | "PASS" | "REJECT-DROP"
+            )
+        {
+            self.raw_name.clone()
+        } else {
+            self.namespaced_name.clone()
+        }
+    }
+
+    #[must_use]
+    pub fn mapping_for(&self, primary_source_id: Option<&str>) -> Mapping {
+        let mut m = self.raw_mapping.clone();
+        m.insert(
+            Value::from("name"),
+            Value::from(self.effective_proxy_name(primary_source_id)),
+        );
+        m
+    }
+
+    #[must_use]
     pub fn to_node_ref(&self) -> NodeRef {
         NodeRef {
             source_id: self.source_id.clone(),
@@ -43,6 +69,10 @@ pub struct SubscriptionAsset {
     pub label: String,
     pub nodes: Vec<PhysicalNode>,
     pub groups: Vec<SourceGroupCapsule>,
+    pub raw_proxy_groups: Vec<Value>,
+    pub raw_rules: Vec<String>,
+    pub raw_proxy_providers: Option<Mapping>,
+    pub raw_rule_providers: Option<Mapping>,
     pub warnings: Vec<String>,
 }
 
@@ -67,12 +97,8 @@ pub struct SubscriptionSummary {
 impl SubscriptionAsset {
     /// Parses a read-only subscription YAML mapping into normalized physical nodes and group capsules.
     pub fn from_mapping(source_id: String, label: String, mapping: &Mapping) -> Self {
-        let mut nodes = Vec::new();
-        let mut seen_names = HashSet::new();
-        let mut seen_fps = HashSet::new();
-        let mut name_to_fp = HashMap::new();
-        let mut warnings = Vec::new();
-
+        let (mut nodes, mut warnings) = (Vec::new(), Vec::new());
+        let (mut seen_names, mut seen_fps, mut name_to_fp) = (HashSet::new(), HashSet::new(), HashMap::new());
         if let Some(proxies) = mapping.get("proxies").and_then(Value::as_sequence) {
             for item in proxies {
                 let Some(proxy_map) = item.as_mapping() else {
@@ -80,18 +106,13 @@ impl SubscriptionAsset {
                     continue;
                 };
                 match parse_physical_node(&source_id, proxy_map) {
+                    Ok(node) if !seen_names.insert(node.raw_name.clone()) => {
+                        warnings.push(format!("source '{label}': skipped duplicate proxy '{}'", node.raw_name));
+                    }
+                    Ok(node) if !seen_fps.insert(node.fingerprint.clone()) => {
+                        warnings.push(format!("source '{label}': duplicate fp '{}'", node.raw_name));
+                    }
                     Ok(node) => {
-                        if !seen_names.insert(node.raw_name.clone()) {
-                            warnings.push(format!("source '{label}': skipped duplicate proxy '{}'", node.raw_name));
-                            continue;
-                        }
-                        if !seen_fps.insert(node.fingerprint.clone()) {
-                            warnings.push(format!(
-                                "source '{label}': skipped duplicate fingerprint proxy '{}'",
-                                node.raw_name
-                            ));
-                            continue;
-                        }
                         name_to_fp.insert(node.raw_name.clone(), node.fingerprint.clone());
                         nodes.push(node);
                     }
@@ -101,11 +122,30 @@ impl SubscriptionAsset {
         }
 
         let groups = parse_group_capsules(&source_id, mapping, &name_to_fp);
+        let raw_proxy_groups = mapping
+            .get("proxy-groups")
+            .and_then(Value::as_sequence)
+            .cloned()
+            .unwrap_or_default();
+        let raw_rules = mapping
+            .get("rules")
+            .and_then(Value::as_sequence)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let raw_proxy_providers = mapping.get("proxy-providers").and_then(Value::as_mapping).cloned();
+        let raw_rule_providers = mapping.get("rule-providers").and_then(Value::as_mapping).cloned();
         Self {
             source_id,
             label,
             nodes,
             groups,
+            raw_proxy_groups,
+            raw_rules,
+            raw_proxy_providers,
+            raw_rule_providers,
             warnings,
         }
     }
@@ -250,8 +290,7 @@ fn parse_group_capsules(
             .and_then(Value::as_sequence)
             .into_iter()
             .flatten()
-            .filter_map(Value::as_str)
-            .map(|s| s.trim().to_owned())
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_owned()))
             .collect();
         order.push(name.to_owned());
         group_members.insert(name.to_owned(), members);
@@ -260,14 +299,12 @@ fn parse_group_capsules(
     order
         .into_iter()
         .filter_map(|group_name| {
-            let mut visited_groups = HashSet::new();
-            let mut resolved = Vec::new();
-            let mut seen_fps = HashSet::new();
+            let (mut visited, mut seen_fps, mut resolved) = (HashSet::new(), HashSet::new(), Vec::new());
             resolve_group_recursive(
                 &group_name,
                 &group_members,
                 name_to_fp,
-                &mut visited_groups,
+                &mut visited,
                 &mut seen_fps,
                 &mut resolved,
             );

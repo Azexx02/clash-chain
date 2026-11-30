@@ -9,15 +9,18 @@ pub mod error;
 pub mod fingerprint;
 pub mod gateway;
 pub mod guard;
+pub mod mode2b;
 pub mod model;
+pub mod prober;
 pub mod prune;
 pub mod rebind;
 pub mod rules;
+pub mod scan_types;
 pub mod supervisor;
 pub mod telemetry;
 
 pub use asset::{AssetPool, GroupCapsuleSummary, PhysicalNode, SubscriptionAsset, SubscriptionSummary};
-pub use compiler::{CompilationOutput, CompiledExitInfo, compile_mode_2a};
+pub use compiler::{CompilationOutput, CompiledExitInfo, compile_mode_2a, compile_workspace};
 pub use dag::{CompiledPath, validate_exit_dag, validate_exit_dag_with_pool};
 pub use error::ChainError;
 pub use fingerprint::compute_proxy_fingerprint;
@@ -27,8 +30,10 @@ pub use model::{
     FailPolicy, Layer1Claim, Layer2Engine, ManualPathSpec, ManualRouteConfig, NodeRef, OutboundTarget, ProbeSettings,
     RelayPoolConfig, RelaySourceItem, RelayTierMode, RoutingMode, ServicePackId,
 };
+pub use prober::run_manual_funnel_scan;
 pub use prune::build_exit_paths;
 pub use rebind::rebind_workspace;
+pub use scan_types::{BudgetStatusView, ManualScanReport, PathScanEntry, PrimaryGroupView, ThroughputSample};
 pub use supervisor::GuardSupervisor;
 pub use telemetry::{
     AlertSeverity, CompileAlert, ExitIpCheckResult, ExitRuntimeState, ExitTelemetry, FreezeReason, GlobalBypassWarning,

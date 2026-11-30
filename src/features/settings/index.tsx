@@ -46,6 +46,7 @@ function ProbeSettingsForm({
     setSavedFlag(false)
     try {
       const ok = await onSave({
+        ...probe,
         enabled,
         guardIntervalSecs,
         targets,

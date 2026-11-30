@@ -70,6 +70,10 @@ pub struct ExitTelemetry {
     pub baseline_exit_ip: Option<String>,
     pub observed_exit_ip: Option<String>,
     pub last_rtt_ms: Option<u32>,
+    #[serde(default)]
+    pub last_throughput_kbps: Option<u32>,
+    #[serde(default)]
+    pub shortlist: Vec<String>,
     pub consecutive_failures: u32,
     pub broken_paths: Vec<String>,
     pub last_check_ts: Option<u64>,
@@ -89,6 +93,8 @@ impl ExitTelemetry {
             baseline_exit_ip: None,
             observed_exit_ip: None,
             last_rtt_ms: None,
+            last_throughput_kbps: None,
+            shortlist: Vec::new(),
             consecutive_failures: 0,
             broken_paths: Vec::new(),
             last_check_ts: None,
