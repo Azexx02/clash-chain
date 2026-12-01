@@ -14,6 +14,24 @@ import {
   relayCanvasNodeId,
 } from '@/features/chain-workbench/layout'
 
+function formatEdgeMetrics(tel?: ExitTelemetry): string {
+  if (!tel) {
+    return ''
+  }
+  const parts: string[] = []
+  if (tel.lastRttMs !== null) {
+    parts.push(`${tel.lastRttMs}ms`)
+  }
+  if (tel.lastThroughputKbps !== null) {
+    parts.push(
+      tel.lastThroughputKbps >= 1024
+        ? `${(tel.lastThroughputKbps / 1024).toFixed(1)} Mbps`
+        : `${tel.lastThroughputKbps} Kbps`,
+    )
+  }
+  return parts.join(' · ')
+}
+
 function resolveManualHopNodeId(
   exit: ChainExit,
   hop: NodeRef,
@@ -42,9 +60,13 @@ function appendManualSpecEdges(
   variant: 'primary' | 'backup',
   routeSlot: string,
   labelPrefix: string,
+  metricsSuffix: string,
   callbacks: LayoutCallbacks,
 ): void {
   const exitId = exitCanvasNodeId(exit.id)
+  const withMetrics = (base: string) =>
+    metricsSuffix ? `${base} · ${metricsSuffix}` : base
+
   const mkEdge = (
     edgeId: string,
     source: string,
@@ -72,7 +94,7 @@ function appendManualSpecEdges(
         `${routeSlot}:direct`,
         LOCAL_DIRECT_NODE_ID,
         exitId,
-        `${labelPrefix} · 0跳直连`,
+        withMetrics(`${labelPrefix} · 0跳直连`),
         true,
       ),
     )
@@ -85,7 +107,7 @@ function appendManualSpecEdges(
         `${routeSlot}:h1`,
         hopId,
         exitId,
-        `${labelPrefix} · 1跳中继`,
+        withMetrics(`${labelPrefix} · 1跳中继`),
         true,
       ),
     )
@@ -112,7 +134,7 @@ function appendManualSpecEdges(
         `${routeSlot}:h2`,
         hop2Id,
         exitId,
-        `${labelPrefix} · 2跳到达`,
+        withMetrics(`${labelPrefix} · 2跳到达`),
         true,
       ),
     )
@@ -133,13 +155,19 @@ export function buildWorkbenchEdges(
     const isSelected = exit.id === selectedId
     const hasManual =
       exit.manualRoute.primary !== null || exit.manualRoute.backups.length > 0
+    const tel = telemetryByExit[exit.id]
+    const metrics = formatEdgeMetrics(tel)
 
     if (!hasManual) {
-      const tel = telemetryByExit[exit.id]
       const hopSummary =
         tel && tel.activeHops.length > 0
           ? `自动 · ${tel.activeHops.join('→')}`
           : '自动最优'
+      const label = exit.paused
+        ? '已暂停'
+        : metrics
+          ? `${hopSummary} · ${metrics}`
+          : hopSummary
       edges.push({
         id: `auto:${exit.id}`,
         source: LOCAL_DIRECT_NODE_ID,
@@ -148,7 +176,7 @@ export function buildWorkbenchEdges(
         animated: !exit.paused,
         data: {
           variant: 'auto',
-          label: exit.paused ? '已暂停' : hopSummary,
+          label,
           routeSlot: 'auto',
           showActions: false,
         },
@@ -164,7 +192,7 @@ export function buildWorkbenchEdges(
         type: 'routeEdge',
         data: {
           variant: 'primary',
-          label: '手动路由 (点击查看)',
+          label: metrics ? `手动路由 · ${metrics}` : '手动路由 (点击查看)',
           routeSlot: 'summary',
           showActions: false,
         },
@@ -173,6 +201,7 @@ export function buildWorkbenchEdges(
     }
 
     if (exit.manualRoute.primary) {
+      const primaryActive = tel?.activeOrigin !== 'manual_backup'
       appendManualSpecEdges(
         edges,
         exit,
@@ -180,6 +209,7 @@ export function buildWorkbenchEdges(
         'primary',
         'primary',
         '主路径',
+        primaryActive ? metrics : '',
         callbacks,
       )
     }
@@ -191,6 +221,7 @@ export function buildWorkbenchEdges(
         'backup',
         `backup:${idx}`,
         `B${idx + 1}`,
+        '',
         callbacks,
       )
     })

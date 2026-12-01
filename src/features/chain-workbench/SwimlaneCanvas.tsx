@@ -1,24 +1,23 @@
-import {
-  Background,
-  type Connection,
-  Controls,
-  ReactFlow,
-  useReactFlow,
-} from '@xyflow/react'
+import { Background, type Connection, Controls, ReactFlow } from '@xyflow/react'
 import { Lock } from 'lucide-react'
-import { type DragEvent, useCallback, useMemo } from 'react'
+import { type DragEvent, useCallback, useMemo, useState } from 'react'
 
-import type { ChainExit, NodeRef, RelaySourceItem } from '@/api/chain'
-import {
-  WORKBENCH_DND_MIME,
-  type WorkbenchDragPayload,
-} from '@/features/chain-workbench/AssetDrawer'
+import type { ChainExit, NodeRef, SubscriptionSummary } from '@/api/chain'
+import { CapsuleExcludeDialog } from '@/features/chain-workbench/CapsuleExcludeDialog'
 import { RouteEdge } from '@/features/chain-workbench/components/RouteEdge'
 import {
   ExitSwimlaneNode,
   LocalDirectNode,
   RelayCapsuleNode,
 } from '@/features/chain-workbench/components/SwimlaneNodes'
+import {
+  type DropZone,
+  WORKBENCH_DND_MIME,
+  parseDragPayload,
+  payloadToRelayItem,
+  resolveZoneFromPointer,
+} from '@/features/chain-workbench/dnd'
+import { DropZoneOverlay } from '@/features/chain-workbench/DropZoneOverlay'
 import { buildWorkbenchEdges } from '@/features/chain-workbench/edges'
 import {
   type WorkbenchEdge,
@@ -32,6 +31,7 @@ import {
   promoteManualRoute,
   removeManualRoute,
   removeRelaySourceFromExit,
+  updateRelaySourceExclude,
 } from '@/features/chain-workbench/mutations'
 import { useTelemetryStore } from '@/stores/telemetryStore'
 
@@ -45,54 +45,9 @@ const EDGE_TYPES = {
   routeEdge: RouteEdge,
 } as const
 
-function parseDragPayload(raw: string): WorkbenchDragPayload | null {
-  if (!raw) {
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null || !('kind' in parsed)) {
-      return null
-    }
-    const candidate = parsed as WorkbenchDragPayload
-    if (
-      candidate.kind === 'node' ||
-      candidate.kind === 'group' ||
-      candidate.kind === 'subscription'
-    ) {
-      return candidate
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-function payloadToRelayItem(
-  payload: WorkbenchDragPayload,
-): RelaySourceItem | null {
-  switch (payload.kind) {
-    case 'node':
-      return { kind: 'node', node: payload.node }
-    case 'group':
-      return {
-        kind: 'group',
-        source_id: payload.sourceId,
-        group_name: payload.groupName,
-        exclude: [],
-      }
-    case 'subscription':
-      return {
-        kind: 'subscription',
-        source_id: payload.sourceId,
-        label: payload.label,
-        exclude: [],
-      }
-  }
-}
-
 interface SwimlaneCanvasProps {
   chainExits: ChainExit[]
+  subscriptions: SubscriptionSummary[]
   selectedExit: ChainExit | null
   selectedExitId: string | null
   onSelectExit: (exitId: string) => void
@@ -102,6 +57,7 @@ interface SwimlaneCanvasProps {
 
 export function SwimlaneCanvas({
   chainExits,
+  subscriptions,
   selectedExit,
   selectedExitId,
   onSelectExit,
@@ -109,8 +65,15 @@ export function SwimlaneCanvas({
   onCreateExit,
 }: SwimlaneCanvasProps) {
   const telemetryByExit = useTelemetryStore((s) => s.exits)
-  const { screenToFlowPosition } = useReactFlow<WorkbenchNode, WorkbenchEdge>()
   const tierMode = selectedExit?.relayPool.tierMode ?? 'unified'
+  const splitMode = tierMode === 'split2_tier'
+
+  const [dragZone, setDragZone] = useState<DropZone | null>(null)
+  const [dropNotice, setDropNotice] = useState<string | null>(null)
+  const [editingCapsule, setEditingCapsule] = useState<{
+    tier: 1 | 2
+    sourceKey: string
+  } | null>(null)
 
   const handleRemoveRelay = useCallback(
     (tier: 1 | 2, sourceKey: string) => {
@@ -122,6 +85,10 @@ export function SwimlaneCanvas({
     },
     [selectedExit, onUpsertExit],
   )
+
+  const handleEditExclude = useCallback((tier: 1 | 2, sourceKey: string) => {
+    setEditingCapsule({ tier, sourceKey })
+  }, [])
 
   const handlePromoteRoute = useCallback(
     (routeSlot: string) => {
@@ -144,17 +111,30 @@ export function SwimlaneCanvas({
   const callbacks = useMemo(
     () => ({
       onRemoveRelay: handleRemoveRelay,
+      onEditExclude: handleEditExclude,
       onSelectExit,
       onPromoteRoute: handlePromoteRoute,
       onDeleteRoute: handleDeleteRoute,
     }),
-    [handleRemoveRelay, onSelectExit, handlePromoteRoute, handleDeleteRoute],
+    [
+      handleRemoveRelay,
+      handleEditExclude,
+      onSelectExit,
+      handlePromoteRoute,
+      handleDeleteRoute,
+    ],
   )
 
   const nodes = useMemo(
     () =>
-      computeSwimlaneLayout(chainExits, selectedExitId, tierMode, callbacks),
-    [chainExits, selectedExitId, tierMode, callbacks],
+      computeSwimlaneLayout(
+        chainExits,
+        selectedExitId,
+        tierMode,
+        callbacks,
+        subscriptions,
+      ),
+    [chainExits, selectedExitId, tierMode, callbacks, subscriptions],
   )
 
   const edges = useMemo(
@@ -187,25 +167,62 @@ export function SwimlaneCanvas({
     [selectedExit, onUpsertExit],
   )
 
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    const rect = event.currentTarget.getBoundingClientRect()
+    const zone = resolveZoneFromPointer(
+      event.clientX,
+      rect,
+      chainExits.length > 0,
+      splitMode,
+    )
+    setDragZone(zone)
+  }
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    const related = event.relatedTarget
+    if (related instanceof Node && event.currentTarget.contains(related)) {
+      return
+    }
+    setDragZone(null)
+  }
+
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault()
-    const payload = parseDragPayload(
-      event.dataTransfer.getData(WORKBENCH_DND_MIME),
-    )
+    setDragZone(null)
+    setDropNotice(null)
+
+    const raw =
+      event.dataTransfer.getData(WORKBENCH_DND_MIME) ||
+      event.dataTransfer.getData('text/plain')
+    const payload = parseDragPayload(raw)
     if (!payload) {
       return
     }
-    const flowPos = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-    const exitThreshold = tierMode === 'split2_tier' ? 560 : 300
-    if (flowPos.x >= exitThreshold && payload.kind === 'node') {
+
+    const rect = event.currentTarget.getBoundingClientRect()
+    const zone = resolveZoneFromPointer(
+      event.clientX,
+      rect,
+      chainExits.length > 0,
+      splitMode,
+    )
+
+    if (zone === 'exit') {
+      if (payload.kind !== 'node') {
+        setDropNotice('只有单个物理节点可作为固定出口；订阅/分组包请放入中继区')
+        return
+      }
       onCreateExit(payload.node)
       return
     }
+
     if (!selectedExit) {
+      setDropNotice('请先拖入单个物理节点创建固定出口')
       return
     }
-    const targetTier: 1 | 2 =
-      tierMode === 'split2_tier' && flowPos.x >= 260 ? 2 : 1
+    const targetTier: 1 | 2 = zone === 'relay2' && splitMode ? 2 : 1
     const item = payloadToRelayItem(payload)
     if (item) {
       void onUpsertExit(addRelaySourceToExit(selectedExit, targetTier, item))
@@ -214,24 +231,35 @@ export function SwimlaneCanvas({
 
   return (
     <div className="relative flex min-w-0 flex-1 flex-col bg-background">
-      <div className="flex items-center justify-between border-b border-border bg-card/60 px-4 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card/60 px-4 py-2 text-xs">
         <span className="font-semibold text-foreground">
-          {tierMode === 'split2_tier'
-            ? '三列分级泳道：1级中继/直连 → 2级中继 → 固定出口'
-            : '两列泳道：中继池/直连入口 → 固定出口'}
+          {splitMode
+            ? '四列泳道：本机入口 → 1级中继 → 2级中继 → 固定出口'
+            : '三列泳道：本机入口 → 中继池 → 固定出口'}
         </span>
         <span className="text-[11px] text-muted-foreground">
-          连线声明手动主备路由；无手工线时自动按实测 RTT 择优
+          拖入左侧节点或胶囊；无手工连线时自动按实测 RTT/吞吐择优
         </span>
       </div>
+
+      {dropNotice && (
+        <div className="border-b border-warning/40 bg-warning/15 px-4 py-1.5 text-xs text-warning-foreground dark:text-warning">
+          {dropNotice}
+        </div>
+      )}
+
       <div
         className="relative min-h-0 flex-1"
-        onDragOver={(e) => {
-          e.preventDefault()
-          e.dataTransfer.dropEffect = 'copy'
-        }}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
+        <DropZoneOverlay
+          dragZone={dragZone}
+          hasExits={chainExits.length > 0}
+          splitMode={splitMode}
+        />
+
         {chainExits.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
             <Lock className="h-8 w-8 text-muted-foreground" />
@@ -239,7 +267,7 @@ export function SwimlaneCanvas({
               暂无固定出口链路
             </p>
             <p className="max-w-sm text-xs text-muted-foreground">
-              从左侧「机场与节点资产池」拖拽任意落地节点到右侧泳道，或点击锁头按钮创建固定
+              从左侧「机场与节点资产池」拖拽任意物理节点到此画布，或点击节点旁的锁头按钮创建首个固定
               IP 出口。
             </p>
           </div>
@@ -262,6 +290,31 @@ export function SwimlaneCanvas({
           </ReactFlow>
         )}
       </div>
+
+      <CapsuleExcludeDialog
+        open={editingCapsule !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingCapsule(null)
+          }
+        }}
+        exit={selectedExit}
+        tier={editingCapsule?.tier ?? 1}
+        sourceKey={editingCapsule?.sourceKey ?? ''}
+        subscriptions={subscriptions}
+        onSaveExclude={(tier, sourceKey, nextExclude) => {
+          if (selectedExit) {
+            void onUpsertExit(
+              updateRelaySourceExclude(
+                selectedExit,
+                tier,
+                sourceKey,
+                nextExclude,
+              ),
+            )
+          }
+        }}
+      />
     </div>
   )
 }

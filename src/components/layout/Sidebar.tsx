@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import type { ComponentType } from 'react'
 
+import appIcon from '@/assets/app-icon.png'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/scroll-area'
@@ -74,11 +75,20 @@ export function Sidebar({ active, onSelect }: SidebarProps) {
   return (
     <aside className="flex h-full w-56 shrink-0 flex-col border-r border-border bg-card">
       <div className="flex items-center justify-between px-4 py-3.5">
-        <div>
-          <p className="text-sm font-semibold tracking-tight text-foreground">
-            Clash Chain
-          </p>
-          <p className="text-[11px] text-muted-foreground">固定出口链式代理</p>
+        <div className="flex items-center gap-2.5">
+          <img
+            src={appIcon}
+            alt="Clash Chain"
+            className="h-7 w-7 shrink-0 rounded-md"
+          />
+          <div>
+            <p className="text-sm font-semibold tracking-tight text-foreground">
+              Clash Chain
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              固定出口链式代理
+            </p>
+          </div>
         </div>
         <Badge variant={coreMode === 'NotRunning' ? 'warning' : 'success'}>
           {coreMode === 'NotRunning' ? '内核未启动' : coreMode}

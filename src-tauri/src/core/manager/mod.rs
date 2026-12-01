@@ -3,6 +3,7 @@ pub(crate) use config::ConfigUpdateGuard;
 mod lifecycle;
 mod state;
 
+use crate::core::core_launcher::StandaloneCoreHandle;
 use anyhow::Result;
 use arc_swap::{ArcSwap, ArcSwapOption};
 use clash_verge_logging::{LogRing, Type, logging, logging_error};
@@ -14,7 +15,6 @@ use std::{
     },
     time::Instant,
 };
-use tauri_plugin_shell::process::CommandChild;
 
 use crate::core::runstate::{RUN_STATE, RealEnv, RunStateStore};
 use crate::singleton;
@@ -111,7 +111,7 @@ pub struct CoreManager {
 /// keeps it consistent with Service Health and derives PAC availability from it.
 #[derive(Debug, Default)]
 struct State {
-    child_sidecar: ArcSwapOption<CommandChild>,
+    child_sidecar: ArcSwapOption<StandaloneCoreHandle>,
 }
 
 impl Default for CoreManager {
@@ -162,7 +162,7 @@ impl CoreManager {
         self.startup_error.lock().clone()
     }
 
-    pub fn take_child_sidecar(&self) -> Option<CommandChild> {
+    pub fn take_child_sidecar(&self) -> Option<StandaloneCoreHandle> {
         self.state
             .load()
             .child_sidecar
@@ -218,7 +218,7 @@ impl CoreManager {
         self.run_state.core_start_settled();
     }
 
-    pub fn set_running_child_sidecar(&self, child: CommandChild) {
+    pub fn set_running_child_sidecar(&self, child: StandaloneCoreHandle) {
         let state = self.state.load();
         state.child_sidecar.store(Some(Arc::new(child)));
     }

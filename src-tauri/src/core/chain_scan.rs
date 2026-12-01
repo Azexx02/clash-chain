@@ -1,6 +1,6 @@
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
-use chain_outbound::{ChainError, ManualScanReport, PrimaryGroupView, ThroughputSample};
+use chain_outbound::{ChainError, ManualScanReport, ThroughputSample};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -53,22 +53,6 @@ impl ChainRuntimeService {
         self.guard.apply_path_override(exit_id, path_obj).await?;
         Handle::notify_chain_state_changed();
         self.snapshot().await
-    }
-
-    pub async fn primary_groups(&self) -> anyhow::Result<Vec<PrimaryGroupView>> {
-        let group_names = self
-            .last_compilation
-            .read()
-            .await
-            .as_ref()
-            .map_or_default(|c| c.primary_select_groups.clone());
-        list_primary_groups(&group_names).await
-    }
-
-    pub async fn select_primary_group_node(&self, group_name: &str, proxy_name: &str) -> anyhow::Result<()> {
-        select_primary_group(group_name, proxy_name).await?;
-        Handle::notify_chain_state_changed();
-        Ok(())
     }
 }
 
@@ -132,27 +116,4 @@ pub(crate) async fn stream_throughput_sample(
         bytes_transferred,
         elapsed_ms: u32::try_from(req_start.elapsed().as_millis()).unwrap_or(u32::MAX),
     })
-}
-
-pub(crate) async fn list_primary_groups(group_names: &[String]) -> Result<Vec<PrimaryGroupView>, anyhow::Error> {
-    let mihomo = Handle::mihomo();
-    let mut out = Vec::with_capacity(group_names.len());
-    for name in group_names {
-        if let Ok(proxy) = mihomo.get_proxy_by_name(name).await {
-            out.push(PrimaryGroupView {
-                name: name.clone(),
-                group_type: proxy.proxy_type.as_str().to_owned(),
-                now: proxy.now,
-                all: proxy.all.unwrap_or_default(),
-            });
-        }
-    }
-    Ok(out)
-}
-
-pub(crate) async fn select_primary_group(group_name: &str, proxy_name: &str) -> Result<(), anyhow::Error> {
-    Handle::mihomo()
-        .select_node_for_group(group_name, proxy_name)
-        .await
-        .map_err(|err| anyhow::anyhow!("selecting '{proxy_name}' on primary group '{group_name}': {err}"))
 }

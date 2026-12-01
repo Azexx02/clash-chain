@@ -1,20 +1,18 @@
-use crate::config::{IProfilePreview, IProfiles, IVerge};
+use crate::config::{Config, IVerge};
+use crate::core::chain_runtime::ChainRuntimeService;
 use crate::core::lightweight;
+use crate::core::lightweight::is_in_lightweight_mode;
 use crate::core::tray::menu_def::TrayAction;
 use crate::process::AsyncHandler;
 use crate::singleton;
 use crate::utils::window_manager::WindowManager;
 use crate::{
-    Type, cmd,
-    config::Config,
-    core::lightweight::is_in_lightweight_mode,
-    feat, logging,
+    Type, cmd, feat, logging,
     utils::{dirs::find_target_icons, help},
 };
 use clash_verge_limiter::{Limiter, SystemClock, SystemLimiter};
 use clash_verge_logging::logging_error;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri_plugin_mihomo::models::Proxies;
 use tokio::fs;
 
 use super::handle;
@@ -23,23 +21,17 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::Duration;
-use tauri::{
-    AppHandle, Wry,
-    menu::{CheckMenuItem, IsMenuItem, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-};
-use tristr::alias::String;
+use tauri::{AppHandle, menu::MenuEvent};
 
+mod chain_actions;
+mod chain_menu;
 mod menu_def;
 #[cfg(target_os = "macos")]
 mod speed_task;
-use menu_def::{MenuIds, MenuTexts};
-
-// TODO: 是否需要将可变菜单抽离存储起来，后续直接更新对应菜单实例，无需重新创建菜单(待考虑)
-
-type ProxyMenuItem = (Option<Submenu<Wry>>, Vec<Box<dyn IsMenuItem<Wry>>>);
+use menu_def::MenuIds;
 
 const TRAY_CLICK_DEBOUNCE_MS: u64 = 300;
-pub const TRAY_ID: &str = "clash-verge-rev-tray";
+pub const TRAY_ID: &str = "clash-chain-tray";
 
 static TOOLTIP_VERSION: LazyLock<&'static str> = LazyLock::new(|| {
     let v = env!("CARGO_PKG_VERSION");
@@ -50,12 +42,10 @@ static TOOLTIP_VERSION: LazyLock<&'static str> = LazyLock::new(|| {
 });
 
 #[derive(Clone, Copy)]
-struct TrayMenuOptions<'a> {
-    mode: Option<&'a str>,
-    system_proxy_enabled: bool,
-    tun_mode_enabled: bool,
-    is_lightweight_mode: bool,
-    include_proxy_groups: bool,
+pub(super) struct TrayMenuOptions {
+    pub(super) system_proxy_enabled: bool,
+    pub(super) tun_mode_enabled: bool,
+    pub(super) is_lightweight_mode: bool,
 }
 
 #[derive(Clone)]
@@ -206,7 +196,7 @@ impl Tray {
         self.update_menu_internal(app_handle, true).await
     }
 
-    async fn update_menu_internal(&self, app_handle: &AppHandle, include_proxy_groups: bool) -> Result<()> {
+    async fn update_menu_internal(&self, app_handle: &AppHandle, include_delays: bool) -> Result<()> {
         let Some(tray) = app_handle.tray_by_id(TRAY_ID) else {
             logging!(warn, Type::Tray, "Failed to update tray menu: tray not found");
             return Ok(());
@@ -215,73 +205,35 @@ impl Tray {
         let verge = Config::verge().await.latest_arc();
         let system_proxy = verge.enable_system_proxy.unwrap_or(false);
         let tun_mode = verge.enable_tun_mode.unwrap_or(false);
-        let mode = {
-            Config::clash()
-                .await
-                .latest_arc()
-                .0
-                .get("mode")
-                .map_or("rule", |val| val.as_str().unwrap_or("rule"))
-                .to_owned()
-        };
         let is_lightweight_mode = is_in_lightweight_mode();
 
-        let fetch_proxy_groups =
-            include_proxy_groups && verge.tray_proxy_groups_display_mode.as_deref() != Some("disable");
-
-        // TODO: should update tray menu again when it was timeout error
-        let (proxy_nodes_data, runtime_proxy_groups_order) = if fetch_proxy_groups {
-            let proxy_nodes_data =
-                tokio::time::timeout(Duration::from_millis(1000), handle::Handle::mihomo().get_proxies())
-                    .await
-                    .map_or(None, |res| res.ok());
-
-            let runtime = Config::runtime().await.latest_arc();
-            let runtime_proxy_groups_order = runtime.config.as_ref().map(|config| {
-                config
-                    .get("proxy-groups")
-                    .and_then(|groups| groups.as_sequence())
-                    .map_or_default(|groups| {
-                        groups
-                            .iter()
-                            .filter_map(|group| group.get("name"))
-                            .filter_map(|name| name.as_str())
-                            .enumerate()
-                            .map(|(index, name)| (name.into(), index))
-                            .collect::<HashMap<String, usize>>()
-                    })
-            });
-
-            (proxy_nodes_data, runtime_proxy_groups_order)
+        let service = ChainRuntimeService::global();
+        let snapshot = service.snapshot().await.ok();
+        let node_delays = if include_delays {
+            tokio::time::timeout(Duration::from_millis(800), service.get_node_delays())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
         } else {
-            (None, None)
+            HashMap::new()
         };
-
-        let verge = if fetch_proxy_groups {
-            Config::verge().await.latest_arc()
-        } else {
-            verge
-        };
-        let profiles = Config::profiles().await.latest_arc();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         let dispatch_handle = app_handle.clone();
         app_handle
             .run_on_main_thread(move || {
                 let _ = tx.send((|| -> Result<()> {
-                    let menu = build_tray_menu(
+                    let menu = chain_menu::build_chain_tray_menu(
                         &dispatch_handle,
                         TrayMenuOptions {
-                            mode: Some(mode.as_str()),
                             system_proxy_enabled: system_proxy,
                             tun_mode_enabled: tun_mode,
                             is_lightweight_mode,
-                            include_proxy_groups,
                         },
                         &verge,
-                        &profiles,
-                        runtime_proxy_groups_order,
-                        proxy_nodes_data,
+                        snapshot.as_ref(),
+                        &node_delays,
                     )?;
                     logging_error!(Type::Tray, tray.set_menu(Some(menu)));
                     Ok(())
@@ -334,45 +286,11 @@ impl Tray {
         }
 
         let app_handle = handle::Handle::app_handle();
-
         let verge = Config::verge().await.latest_arc();
         let system_proxy = verge.enable_system_proxy.unwrap_or(false);
         let tun_mode = verge.enable_tun_mode.unwrap_or(false) && crate::core::runstate::RUN_STATE.state().tun_capable();
-
-        let switch_str = |flag: bool| {
-            if flag { "on" } else { "off" }
-        };
-
-        let mut current_profile_name = "None".into();
-        {
-            let profiles = Config::profiles().await;
-            let profiles = profiles.latest_arc();
-            if let Some(current_profile_uid) = profiles.current.as_ref()
-                && let Ok(profile) = profiles.get_item(current_profile_uid)
-            {
-                current_profile_name = match &profile.name {
-                    Some(profile_name) => profile_name.to_string(),
-                    None => current_profile_name,
-                };
-            }
-        }
-
-        let sys_proxy_text = clash_verge_i18n::t!("tray.tooltip.systemProxy");
-        let tun_text = clash_verge_i18n::t!("tray.tooltip.tun");
-        let profile_text = clash_verge_i18n::t!("tray.tooltip.profile");
-
-        let reassembled_version = *TOOLTIP_VERSION;
-
-        let tooltip = format!(
-            "Clash Verge {}\n{}: {}\n{}: {}\n{}: {}",
-            reassembled_version,
-            sys_proxy_text,
-            switch_str(system_proxy),
-            tun_text,
-            switch_str(tun_mode),
-            profile_text,
-            current_profile_name
-        );
+        let snapshot = ChainRuntimeService::global().snapshot().await.ok();
+        let tooltip = chain_actions::build_chain_tooltip(*TOOLTIP_VERSION, snapshot.as_ref(), system_proxy, tun_mode);
 
         let Some(tray) = app_handle.tray_by_id(TRAY_ID) else {
             logging!(warn, Type::Tray, "Failed to update tray tooltip: tray not found");
@@ -380,7 +298,6 @@ impl Tray {
         };
 
         logging_error!(Type::Tray, tray.set_tooltip(Some(&tooltip)));
-
         Ok(())
     }
 
@@ -459,8 +376,8 @@ impl Tray {
     }
 }
 
-fn create_hotkeys(hotkeys: &Option<Vec<String>>) -> HashMap<&str, &str> {
-    hotkeys.as_ref().map_or_default(|h| {
+pub(super) fn create_hotkeys(hotkeys: Option<&[tristr::alias::String]>) -> HashMap<&str, &str> {
+    hotkeys.map_or_default(|h| {
         h.iter()
             .filter_map(|item| {
                 let mut parts = item.split(',');
@@ -477,403 +394,6 @@ fn create_hotkeys(hotkeys: &Option<Vec<String>>) -> HashMap<&str, &str> {
             })
             .collect::<HashMap<&str, &str>>()
     })
-}
-
-fn create_profile_menu_item(
-    app_handle: &AppHandle,
-    profiles_preview: Vec<IProfilePreview<'_>>,
-) -> Result<Vec<CheckMenuItem<Wry>>> {
-    profiles_preview
-        .into_iter()
-        .map(|profile| {
-            CheckMenuItem::with_id(
-                app_handle,
-                format!("profiles_{}", profile.uid),
-                profile.name,
-                true,
-                profile.is_current,
-                None::<&str>,
-            )
-            .map_err(|e| e.into())
-        })
-        .collect()
-}
-
-fn create_subcreate_proxy_menu_item(
-    app_handle: &AppHandle,
-    proxy_mode: &str,
-    proxy_group_order_map: Option<HashMap<String, usize>>,
-    proxy_nodes_data: Option<Proxies>,
-) -> Vec<Submenu<Wry>> {
-    let proxy_submenus: Vec<Submenu<Wry>> = {
-        let mut submenus: Vec<(String, usize, Submenu<Wry>)> = Vec::new();
-
-        // TODO: 应用启动时，内核还未启动完全，无法获取代理节点信息
-        if let Some(proxy_nodes_data) = proxy_nodes_data {
-            for (group_name, group_data) in proxy_nodes_data.proxies.iter() {
-                let should_show = match proxy_mode {
-                    "global" => group_name == "GLOBAL",
-                    _ => group_name != "GLOBAL",
-                } && !group_data.hidden.unwrap_or_default();
-
-                if !should_show {
-                    continue;
-                }
-
-                let Some(all_proxies) = group_data.all.as_ref() else {
-                    continue;
-                };
-
-                let now_proxy = group_data.now.as_deref().unwrap_or_default();
-
-                let group_items: Vec<CheckMenuItem<Wry>> = all_proxies
-                    .iter()
-                    .filter_map(|proxy_str| {
-                        let is_selected = *proxy_str == now_proxy;
-                        let item_id = format!("proxy_{}_{}", group_name, proxy_str);
-
-                        let delay_text = proxy_nodes_data
-                            .proxies
-                            .get(proxy_str)
-                            .and_then(|h| h.history.last())
-                            .map_or_else(
-                                || "-ms".into(),
-                                |h| match h.delay {
-                                    0 => "-ms".into(),
-                                    delay if delay >= 10000 => "-ms".into(),
-                                    _ => format!("{}ms", h.delay),
-                                },
-                            );
-
-                        let display_text = format!("{}   | {}", proxy_str, delay_text);
-
-                        CheckMenuItem::with_id(app_handle, item_id, display_text, true, is_selected, None::<&str>)
-                            .map_err(|e| logging!(warn, Type::Tray, "Failed to create proxy menu item: {}", e))
-                            .ok()
-                    })
-                    .collect();
-
-                if group_items.is_empty() {
-                    continue;
-                }
-
-                let group_display_name = group_name.to_string();
-
-                let group_items_refs: Vec<&dyn IsMenuItem<Wry>> =
-                    group_items.iter().map(|item| item as &dyn IsMenuItem<Wry>).collect();
-
-                if let Ok(submenu) = Submenu::with_id_and_items(
-                    app_handle,
-                    format!("proxy_group_{}", group_name),
-                    group_display_name,
-                    true,
-                    &group_items_refs,
-                ) {
-                    let insertion_index = submenus.len();
-                    submenus.push((group_name.into(), insertion_index, submenu));
-                } else {
-                    logging!(warn, Type::Tray, "Failed to create proxy group submenu: {}", group_name);
-                }
-            }
-        }
-
-        if let Some(order_map) = proxy_group_order_map.as_ref() {
-            submenus.sort_by(|(name_a, original_index_a, _), (name_b, original_index_b, _)| {
-                match (order_map.get(name_a), order_map.get(name_b)) {
-                    (Some(index_a), Some(index_b)) => index_a.cmp(index_b),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => original_index_a.cmp(original_index_b),
-                }
-            });
-        }
-
-        submenus.into_iter().map(|(_, _, submenu)| submenu).collect()
-    };
-    proxy_submenus
-}
-
-fn create_proxy_menu_item(
-    app_handle: &AppHandle,
-    show_proxy_groups_inline: bool,
-    proxy_submenus: Vec<Submenu<Wry>>,
-    proxies_text: &str,
-) -> Result<ProxyMenuItem> {
-    let (proxies_submenu, inline_proxy_items) = if show_proxy_groups_inline {
-        (
-            None,
-            proxy_submenus
-                .into_iter()
-                .map(|submenu| Box::new(submenu) as Box<dyn IsMenuItem<Wry>>)
-                .collect(),
-        )
-    } else if !proxy_submenus.is_empty() {
-        let proxy_submenu_refs: Vec<&dyn IsMenuItem<Wry>> = proxy_submenus
-            .iter()
-            .map(|submenu| submenu as &dyn IsMenuItem<Wry>)
-            .collect();
-
-        (
-            Some(Submenu::with_id_and_items(
-                app_handle,
-                MenuIds::PROXIES,
-                proxies_text,
-                true,
-                &proxy_submenu_refs,
-            )?),
-            Vec::new(),
-        )
-    } else {
-        (None, Vec::new())
-    };
-    Ok((proxies_submenu, inline_proxy_items))
-}
-
-fn build_tray_menu(
-    app_handle: &AppHandle,
-    options: TrayMenuOptions<'_>,
-    verge_settings: &IVerge,
-    profiles_config: &IProfiles,
-    proxy_group_order_map: Option<HashMap<String, usize>>,
-    proxy_nodes_data: Option<Proxies>,
-) -> Result<tauri::menu::Menu<Wry>> {
-    let current_proxy_mode = options.mode.unwrap_or("");
-    let tun_mode_available = crate::core::runstate::RUN_STATE.state().tun_capable();
-
-    let tray_proxy_groups_display_mode = verge_settings
-        .tray_proxy_groups_display_mode
-        .as_deref()
-        .unwrap_or("default");
-    let include_proxy_groups =
-        options.include_proxy_groups && verge_settings.tray_proxy_groups_display_mode.as_deref() != Some("disable");
-
-    let show_outbound_modes_inline = verge_settings.tray_inline_outbound_modes.unwrap_or(false);
-
-    let version = env!("CARGO_PKG_VERSION");
-
-    let hotkeys = create_hotkeys(&verge_settings.hotkeys);
-
-    let profile_menu_items: Vec<CheckMenuItem<Wry>> =
-        create_profile_menu_item(app_handle, profiles_config.profiles_preview().unwrap_or_default())?;
-
-    let texts = MenuTexts::new();
-    let profile_menu_items_refs: Vec<&dyn IsMenuItem<Wry>> = profile_menu_items
-        .iter()
-        .map(|item| item as &dyn IsMenuItem<Wry>)
-        .collect();
-
-    let open_window = &MenuItem::with_id(
-        app_handle,
-        MenuIds::DASHBOARD,
-        &texts.dashboard,
-        true,
-        hotkeys.get("open_or_close_dashboard").copied(),
-    )?;
-
-    let rule_mode = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::RULE_MODE,
-        &texts.rule_mode,
-        true,
-        current_proxy_mode == "rule",
-        hotkeys.get("clash_mode_rule").copied(),
-    )?;
-
-    let global_mode = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::GLOBAL_MODE,
-        &texts.global_mode,
-        true,
-        current_proxy_mode == "global",
-        hotkeys.get("clash_mode_global").copied(),
-    )?;
-
-    let direct_mode = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::DIRECT_MODE,
-        &texts.direct_mode,
-        true,
-        current_proxy_mode == "direct",
-        hotkeys.get("clash_mode_direct").copied(),
-    )?;
-
-    let outbound_modes = if show_outbound_modes_inline {
-        None
-    } else {
-        let current_mode_text = match current_proxy_mode {
-            "global" => clash_verge_i18n::t!("tray.global"),
-            "direct" => clash_verge_i18n::t!("tray.direct"),
-            _ => clash_verge_i18n::t!("tray.rule"),
-        };
-        let outbound_modes_label = format!("{} ({})", texts.outbound_modes, current_mode_text);
-        Some(Submenu::with_id_and_items(
-            app_handle,
-            MenuIds::OUTBOUND_MODES,
-            outbound_modes_label.as_str(),
-            true,
-            &[
-                rule_mode as &dyn IsMenuItem<Wry>,
-                global_mode as &dyn IsMenuItem<Wry>,
-                direct_mode as &dyn IsMenuItem<Wry>,
-            ],
-        )?)
-    };
-
-    let profiles = &Submenu::with_id_and_items(
-        app_handle,
-        MenuIds::PROFILES,
-        &texts.profiles,
-        true,
-        &profile_menu_items_refs,
-    )?;
-
-    let (proxies_menu, inline_proxy_items) = if include_proxy_groups {
-        let proxy_sub_menus =
-            create_subcreate_proxy_menu_item(app_handle, current_proxy_mode, proxy_group_order_map, proxy_nodes_data);
-
-        match tray_proxy_groups_display_mode {
-            "default" => create_proxy_menu_item(app_handle, false, proxy_sub_menus, &texts.proxies)?,
-            "inline" => create_proxy_menu_item(app_handle, true, proxy_sub_menus, &texts.proxies)?,
-            _ => (None, Vec::new()),
-        }
-    } else {
-        (None, Vec::new())
-    };
-
-    let system_proxy = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::SYSTEM_PROXY,
-        &texts.system_proxy,
-        true,
-        options.system_proxy_enabled,
-        hotkeys.get("toggle_system_proxy").copied(),
-    )?;
-
-    let tun_mode = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::TUN_MODE,
-        &texts.tun_mode,
-        tun_mode_available,
-        options.tun_mode_enabled,
-        hotkeys.get("toggle_tun_mode").copied(),
-    )?;
-
-    let close_all_connections = &MenuItem::with_id(
-        app_handle,
-        MenuIds::CLOSE_ALL_CONNECTIONS,
-        &texts.close_all_connections,
-        true,
-        None::<&str>,
-    )?;
-
-    let lightweight_mode = &CheckMenuItem::with_id(
-        app_handle,
-        MenuIds::LIGHTWEIGHT_MODE,
-        &texts.lightweight_mode,
-        true,
-        options.is_lightweight_mode,
-        hotkeys.get("entry_lightweight_mode").copied(),
-    )?;
-
-    let copy_env = &MenuItem::with_id(app_handle, MenuIds::COPY_ENV, &texts.copy_env, true, None::<&str>)?;
-
-    let open_app_dir = &MenuItem::with_id(app_handle, MenuIds::CONF_DIR, &texts.conf_dir, true, None::<&str>)?;
-
-    let open_core_dir = &MenuItem::with_id(app_handle, MenuIds::CORE_DIR, &texts.core_dir, true, None::<&str>)?;
-
-    let open_logs_dir = &MenuItem::with_id(app_handle, MenuIds::LOGS_DIR, &texts.logs_dir, true, None::<&str>)?;
-
-    let open_app_log = &MenuItem::with_id(app_handle, MenuIds::APP_LOG, &texts.app_log, true, None::<&str>)?;
-
-    let open_core_log = &MenuItem::with_id(app_handle, MenuIds::CORE_LOG, &texts.core_log, true, None::<&str>)?;
-
-    let open_dir = &Submenu::with_id_and_items(
-        app_handle,
-        MenuIds::OPEN_DIR,
-        &texts.open_dir,
-        true,
-        &[open_app_dir, open_core_dir, open_logs_dir, open_app_log, open_core_log],
-    )?;
-
-    let restart_clash = &MenuItem::with_id(
-        app_handle,
-        MenuIds::RESTART_CLASH,
-        &texts.restart_clash,
-        true,
-        None::<&str>,
-    )?;
-
-    let restart_app = &MenuItem::with_id(app_handle, MenuIds::RESTART_APP, &texts.restart_app, true, None::<&str>)?;
-
-    let app_version = &MenuItem::with_id(
-        app_handle,
-        MenuIds::VERGE_VERSION,
-        format!("{} {version}", texts.verge_version),
-        true,
-        None::<&str>,
-    )?;
-
-    let more = &Submenu::with_id_and_items(
-        app_handle,
-        MenuIds::MORE,
-        &texts.more,
-        true,
-        &[
-            copy_env as &dyn IsMenuItem<Wry>,
-            close_all_connections,
-            restart_clash,
-            restart_app,
-            app_version,
-        ],
-    )?;
-
-    let quit_accelerator = hotkeys.get("quit").copied();
-
-    #[cfg(target_os = "macos")]
-    let quit_accelerator = quit_accelerator.or(Some("Cmd+Q"));
-
-    let quit = &MenuItem::with_id(app_handle, MenuIds::EXIT, &texts.exit, true, quit_accelerator)?;
-
-    let separator = &PredefinedMenuItem::separator(app_handle)?;
-
-    let mut menu_items: Vec<&dyn IsMenuItem<Wry>> = vec![open_window, separator];
-
-    if show_outbound_modes_inline {
-        menu_items.extend_from_slice(&[
-            rule_mode as &dyn IsMenuItem<Wry>,
-            global_mode as &dyn IsMenuItem<Wry>,
-            direct_mode as &dyn IsMenuItem<Wry>,
-        ]);
-    } else if let Some(ref outbound_modes) = outbound_modes {
-        menu_items.push(outbound_modes);
-    }
-
-    menu_items.extend_from_slice(&[separator, profiles]);
-
-    match tray_proxy_groups_display_mode {
-        "default" => {
-            menu_items.extend(proxies_menu.iter().map(|item| item as &dyn IsMenuItem<_>));
-        }
-        "inline" if !inline_proxy_items.is_empty() => {
-            menu_items.extend(inline_proxy_items.iter().map(|item| item.as_ref()));
-        }
-        _ => {}
-    }
-
-    menu_items.extend_from_slice(&[
-        separator,
-        system_proxy as &dyn IsMenuItem<Wry>,
-        tun_mode as &dyn IsMenuItem<Wry>,
-        separator,
-        lightweight_mode as &dyn IsMenuItem<Wry>,
-        open_dir as &dyn IsMenuItem<Wry>,
-        more as &dyn IsMenuItem<Wry>,
-        separator,
-        quit as &dyn IsMenuItem<Wry>,
-    ]);
-
-    let menu = tauri::menu::MenuBuilder::new(app_handle).items(&menu_items).build()?;
-    Ok(menu)
 }
 
 fn on_tray_icon_event(_tray_icon: &TrayIcon, tray_event: TrayIconEvent) {
@@ -930,14 +450,11 @@ fn on_menu_event(_: &AppHandle, event: MenuEvent) {
     if event.id.as_ref().is_empty() {
         return;
     }
-    AsyncHandler::spawn(|| async move {
+    AsyncHandler::spawn(move || async move {
+        if chain_actions::handle_chain_menu_event(event.id.as_ref()).await {
+            return;
+        }
         match event.id.as_ref() {
-            mode @ (MenuIds::RULE_MODE | MenuIds::GLOBAL_MODE | MenuIds::DIRECT_MODE) => {
-                if let Some(final_mode) = mode.strip_circumfix("tray_", "_mode") {
-                    logging!(info, Type::ProxyMode, "Switch Proxy Mode To: {}", final_mode);
-                    let _ = feat::change_clash_mode(final_mode.into()).await;
-                }
-            }
             MenuIds::DASHBOARD => {
                 logging!(info, Type::Tray, "托盘菜单点击: 打开窗口");
                 if !lightweight::exit_lightweight_mode().await {
@@ -990,26 +507,6 @@ fn on_menu_event(_: &AppHandle, event: MenuEvent) {
             }
             MenuIds::EXIT => {
                 feat::quit().await;
-            }
-            id if id.starts_with("profiles_") => {
-                let profile_index = match id.strip_prefix("profiles_") {
-                    Some(index_str) => index_str,
-                    None => return,
-                };
-                feat::toggle_proxy_profile(profile_index.into()).await;
-            }
-            id if id.starts_with("proxy_") => {
-                let rest = match id.strip_prefix("proxy_") {
-                    Some(r) => r,
-                    None => return,
-                };
-                let (group_name, proxy_name) = match rest.split_once('_') {
-                    Some((g, p)) => (g, p),
-                    None => return,
-                };
-                if let Err(err) = feat::switch_proxy_node(group_name, proxy_name, false).await {
-                    logging!(error, Type::Tray, "Failed to switch proxy: {err:#}");
-                }
             }
             _ => {
                 logging!(debug, Type::Tray, "Unhandled tray menu event: {:?}", event.id);

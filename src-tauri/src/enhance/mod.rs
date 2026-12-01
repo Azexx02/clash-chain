@@ -933,10 +933,10 @@ pub async fn enhance(
     let config = ensure_tun_default_mtu(config);
     let config = ensure_lan_bind_address(config);
 
-    let config = cleanup_proxy_groups(config);
     let config = crate::core::chain_runtime::ChainRuntimeService::global()
         .compile_into_runtime(profiles, config)
         .await?;
+    let config = cleanup_proxy_groups(config);
     let config = use_sort(config);
 
     let mut exists_keys_set = HashSet::new();

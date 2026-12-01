@@ -230,14 +230,13 @@ export const commands = {
       exitId,
       pathObj,
     }),
-  getPrimarySubscriptionGroups: () =>
-    __TAURI_INVOKE<PrimaryGroupView_Serialize[]>(
-      'get_primary_subscription_groups',
-    ),
-  selectPrimaryGroupProxy: (groupName: string, proxyName: string) =>
-    __TAURI_INVOKE<null>('select_primary_group_proxy', {
-      groupName,
-      proxyName,
+  importLocalProfileFile: () =>
+    __TAURI_INVOKE<boolean>('import_local_profile_file'),
+  getNodeDelays: () =>
+    __TAURI_INVOKE<{ [key in string]: number }>('get_node_delays'),
+  probeNodeDelays: (nodes: NodeRef[]) =>
+    __TAURI_INVOKE<{ [key in string]: number | null }>('probe_node_delays', {
+      nodes,
     }),
 }
 
@@ -526,6 +525,13 @@ export type DownloadEvent_Serialize =
   | { event: 'Finished' }
   | { event: 'Installing' }
 
+export type ExitBottleneckHint = {
+  detected: boolean
+  ceilingKbps: number
+  distinctEntriesSampled: number
+  reason: string
+}
+
 export type ExitIpCheckResult =
   | ExitIpCheckResult_Serialize
   | ExitIpCheckResult_Deserialize
@@ -573,6 +579,8 @@ export type ExitTelemetry_Deserialize = {
   consecutiveFailures: number
   brokenPaths: string[]
   lastCheckTs?: number | null
+  activeTimeSlot?: TimeSlot | null
+  bottleneckHint?: ExitBottleneckHint | null
   message?: string | null
 }
 
@@ -591,6 +599,8 @@ export type ExitTelemetry_Serialize = {
   consecutiveFailures: number
   brokenPaths: string[]
   lastCheckTs: number | null
+  activeTimeSlot: TimeSlot | null
+  bottleneckHint: ExitBottleneckHint | null
   message: string | null
 }
 
@@ -913,23 +923,19 @@ export type Layer1Claim_Serialize = {
 
 export type Layer2Engine = Layer2Engine_Serialize | Layer2Engine_Deserialize
 
-export type Layer2Engine_Deserialize =
-  | {
-      type: 'builtin'
-      cn_direct: boolean
-      custom_direct?: string[]
-      custom_reject?: string[]
-    }
-  | { type: 'primarySubscription'; primary_source_id: string }
+export type Layer2Engine_Deserialize = {
+  type: 'builtin'
+  cn_direct: boolean
+  custom_direct?: string[]
+  custom_reject?: string[]
+}
 
-export type Layer2Engine_Serialize =
-  | {
-      type: 'builtin'
-      cn_direct: boolean
-      custom_direct: string[]
-      custom_reject: string[]
-    }
-  | { type: 'primarySubscription'; primary_source_id: string }
+export type Layer2Engine_Serialize = {
+  type: 'builtin'
+  cn_direct: boolean
+  custom_direct: string[]
+  custom_reject: string[]
+}
 
 export type ListenerProbe = {
   address: string
@@ -1052,7 +1058,6 @@ export type NoticeStatus =
 export type OutboundTarget =
   | { kind: 'chainExit'; exit_id: string }
   | { kind: 'regularNode'; node: NodeRef }
-  | { kind: 'primaryGroup'; group_name: string }
   | { kind: 'direct' }
 
 export type PathOrigin =
@@ -1226,24 +1231,6 @@ export type PrfSelected_Deserialize = {
 export type PrfSelected_Serialize = {
   name: string | null
   now: string | null
-}
-
-export type PrimaryGroupView =
-  | PrimaryGroupView_Serialize
-  | PrimaryGroupView_Deserialize
-
-export type PrimaryGroupView_Deserialize = {
-  name: string
-  groupType: string
-  now?: string | null
-  all: string[]
-}
-
-export type PrimaryGroupView_Serialize = {
-  name: string
-  groupType: string
-  now: string | null
-  all: string[]
 }
 
 export type ProbeSettings = ProbeSettings_Serialize | ProbeSettings_Deserialize
@@ -1637,6 +1624,8 @@ export type SystemProxy = {
   server: string
   bypass: string
 }
+
+export type TimeSlot = 'T0' | 'T1' | 'T2' | 'T3'
 
 export type ToggleableProxyPort = {
   enabled: boolean

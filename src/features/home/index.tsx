@@ -1,4 +1,4 @@
-import { Globe, Layers, Lock, Shield, Wifi } from 'lucide-react'
+import { Gauge, Globe, Layers, Lock, RefreshCw, Wifi } from 'lucide-react'
 
 import type { NodeRef, OutboundTarget } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
@@ -12,8 +12,10 @@ import {
 } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { ExitStatusCard } from '@/features/home/ExitStatusCard'
+import { RegularNodeTile } from '@/features/home/RegularNodeTile'
 import { cn } from '@/lib/utils'
 import { useRoutingStore } from '@/stores/routingStore'
+import { useTelemetryStore } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
 function isSameOutbound(a: OutboundTarget, b: OutboundTarget): boolean {
@@ -22,9 +24,6 @@ function isSameOutbound(a: OutboundTarget, b: OutboundTarget): boolean {
   }
   if (a.kind === 'chainExit' && b.kind === 'chainExit') {
     return a.exit_id === b.exit_id
-  }
-  if (a.kind === 'primaryGroup' && b.kind === 'primaryGroup') {
-    return a.group_name === b.group_name
   }
   if (a.kind === 'regularNode' && b.kind === 'regularNode') {
     return (
@@ -46,6 +45,9 @@ export function HomeFeature() {
 
   const chainExits = useTopologyStore((s) => s.chainExits)
   const subscriptions = useTopologyStore((s) => s.subscriptions)
+  const batchTesting = useTelemetryStore((s) => s.batchTesting)
+  const probeError = useTelemetryStore((s) => s.probeError)
+  const probeNodes = useTelemetryStore((s) => s.probeNodes)
 
   if (!routing) {
     return null
@@ -84,7 +86,7 @@ export function HomeFeature() {
             }}
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>规则模式（三层流水线）</span>
+            <span>规则模式</span>
           </Button>
           <Button
             size="sm"
@@ -94,7 +96,7 @@ export function HomeFeature() {
             }}
           >
             <Globe className="h-3.5 w-3.5" />
-            <span>原生全局模式</span>
+            <span>全局模式</span>
           </Button>
         </div>
       </div>
@@ -181,12 +183,35 @@ export function HomeFeature() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <Wifi className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold text-foreground">
-            常规节点与直连（与固定出口平权切换）
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wifi className="h-4 w-4 text-muted-foreground" />
+            <h2 className="text-sm font-semibold text-foreground">
+              常规节点与直连（与固定出口平权切换）
+            </h2>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={batchTesting || regularNodes.length === 0}
+            onClick={() => {
+              void probeNodes(regularNodes.map((item) => item.node))
+            }}
+          >
+            {batchTesting ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Gauge className="h-3.5 w-3.5" />
+            )}
+            <span>{batchTesting ? '测速中…' : '一键测速'}</span>
+          </Button>
         </div>
+
+        {probeError && (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+            测速失败：{probeError}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           <button
@@ -211,27 +236,15 @@ export function HomeFeature() {
             const target: OutboundTarget = { kind: 'regularNode', node }
             const selected = isSameOutbound(currentTarget, target)
             return (
-              <button
+              <RegularNodeTile
                 key={`${node.sourceId}:${node.fingerprint}`}
-                type="button"
-                onClick={() => {
+                label={label}
+                node={node}
+                selected={selected}
+                onSelect={() => {
                   void switchOutbound(target)
                 }}
-                className={cn(
-                  'flex items-center justify-between gap-2 rounded-lg border bg-card px-3.5 py-2.5 text-left text-xs transition-colors',
-                  selected
-                    ? 'border-primary ring-1 ring-primary'
-                    : 'border-border hover:border-primary/50',
-                )}
-              >
-                <span className="truncate font-medium text-foreground">
-                  {node.displayName}
-                </span>
-                <Badge variant="outline" className="shrink-0">
-                  <Shield className="h-3 w-3" />
-                  <span>{label}</span>
-                </Badge>
-              </button>
+              />
             )
           })}
         </div>

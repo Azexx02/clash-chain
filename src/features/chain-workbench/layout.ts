@@ -5,7 +5,18 @@ import type {
   NodeRef,
   RelaySourceItem,
   RelayTierMode,
+  SubscriptionSummary,
 } from '@/api/chain'
+import {
+  collectSwimlaneRelayItems,
+  countCapsuleMembers,
+  describeRelaySource,
+  isNodeExcludedByPatterns,
+  isSameNodeRef,
+  relaySourceKey,
+} from '@/features/chain-workbench/swimlaneItems'
+
+export { isNodeExcludedByPatterns, isSameNodeRef, relaySourceKey }
 
 export type LocalDirectNodeData = {
   kind: 'localDirect'
@@ -18,7 +29,11 @@ export type RelayNodeData = {
   label: string
   subtitle: string
   removable: boolean
+  nodeRef?: NodeRef
+  memberCount?: number
+  excludedCount?: number
   onRemove?: (tier: 1 | 2, sourceKey: string) => void
+  onEditExclude?: (tier: 1 | 2, sourceKey: string) => void
 }
 
 export type ExitNodeData = {
@@ -49,6 +64,7 @@ export type WorkbenchEdge = Edge<RouteEdgeData, 'routeEdge'>
 
 export interface LayoutCallbacks {
   onRemoveRelay?: (tier: 1 | 2, sourceKey: string) => void
+  onEditExclude?: (tier: 1 | 2, sourceKey: string) => void
   onSelectExit?: (exitId: string) => void
   onPromoteRoute?: (routeSlot: string) => void
   onDeleteRoute?: (routeSlot: string) => void
@@ -56,26 +72,12 @@ export interface LayoutCallbacks {
 
 export const LOCAL_DIRECT_NODE_ID = 'local-direct'
 export const SWIMLANE_COL_X = {
-  tier1: 24,
-  tier2: 320,
-  exitUnified: 360,
-  exitSplit: 640,
+  local: 24,
+  tier1: 310,
+  tier2: 600,
+  exitUnified: 600,
+  exitSplit: 890,
 } as const
-
-export function isSameNodeRef(a: NodeRef, b: NodeRef): boolean {
-  return a.sourceId === b.sourceId && a.fingerprint === b.fingerprint
-}
-
-export function relaySourceKey(item: RelaySourceItem): string {
-  switch (item.kind) {
-    case 'node':
-      return `node:${item.node.sourceId}:${item.node.fingerprint}`
-    case 'group':
-      return `group:${item.source_id}:${item.group_name}`
-    case 'subscription':
-      return `sub:${item.source_id}`
-  }
-}
 
 export function relayCanvasNodeId(tier: 1 | 2, item: RelaySourceItem): string {
   return `t${tier}:${relaySourceKey(item)}`
@@ -85,92 +87,22 @@ export function exitCanvasNodeId(exitId: string): string {
   return `exit:${exitId}`
 }
 
-function appendUniqueNode(
-  list: RelaySourceItem[],
-  seen: Set<string>,
-  node: NodeRef,
-): void {
-  const item: RelaySourceItem = { kind: 'node', node }
-  const key = relaySourceKey(item)
-  if (!seen.has(key)) {
-    seen.add(key)
-    list.push(item)
-  }
-}
-
-function collectSwimlaneRelayItems(
-  exit: ChainExit,
-  tierMode: RelayTierMode,
-): { tier1: RelaySourceItem[]; tier2: RelaySourceItem[] } {
-  const tier1 = [...exit.relayPool.tier1Sources]
-  const tier2 =
-    tierMode === 'split2_tier' ? [...exit.relayPool.tier2Sources] : []
-  const t1Keys = new Set(tier1.map(relaySourceKey))
-  const t2Keys = new Set(tier2.map(relaySourceKey))
-  const specs = [
-    ...(exit.manualRoute.primary ? [exit.manualRoute.primary] : []),
-    ...exit.manualRoute.backups,
-  ]
-
-  for (const spec of specs) {
-    if (spec.hops.length === 1 && spec.hops[0]) {
-      const hopItem: RelaySourceItem = { kind: 'node', node: spec.hops[0] }
-      const inT2Only =
-        tierMode === 'split2_tier' &&
-        t2Keys.has(relaySourceKey(hopItem)) &&
-        !t1Keys.has(relaySourceKey(hopItem))
-      if (!inT2Only) {
-        appendUniqueNode(tier1, t1Keys, spec.hops[0])
-      }
-    } else if (spec.hops.length === 2 && spec.hops[0] && spec.hops[1]) {
-      appendUniqueNode(tier1, t1Keys, spec.hops[0])
-      if (tierMode === 'split2_tier') {
-        appendUniqueNode(tier2, t2Keys, spec.hops[1])
-      } else {
-        appendUniqueNode(tier1, t1Keys, spec.hops[1])
-      }
-    }
-  }
-  return { tier1, tier2 }
-}
-
-function describeRelaySource(item: RelaySourceItem): {
-  label: string
-  subtitle: string
-} {
-  switch (item.kind) {
-    case 'node':
-      return {
-        label: item.node.displayName,
-        subtitle: item.node.entryDomain || '物理节点 · 可手动连线',
-      }
-    case 'group':
-      return {
-        label: `分组胶囊 · ${item.group_name}`,
-        subtitle: '订阅策略组 · 自动优选中继池',
-      }
-    case 'subscription':
-      return {
-        label: `整包订阅 · ${item.label}`,
-        subtitle: '全量订阅池 · 自动筛选中继',
-      }
-  }
-}
-
 function buildTierNodes(
   items: RelaySourceItem[],
   explicitKeys: Set<string>,
   tier: 1 | 2,
   x: number,
-  onRemove?: (tier: 1 | 2, sourceKey: string) => void,
+  callbacks: LayoutCallbacks,
+  subscriptions: SubscriptionSummary[],
 ): WorkbenchNode[] {
   return items.map((item, idx) => {
     const key = relaySourceKey(item)
     const meta = describeRelaySource(item)
+    const counts = countCapsuleMembers(item, subscriptions)
     return {
       id: relayCanvasNodeId(tier, item),
       type: 'relayNode',
-      position: { x, y: 120 + idx * 88 },
+      position: { x, y: 24 + idx * 92 },
       draggable: false,
       data: {
         tier,
@@ -179,7 +111,11 @@ function buildTierNodes(
         label: meta.label,
         subtitle: meta.subtitle,
         removable: explicitKeys.has(key),
-        onRemove,
+        nodeRef: item.kind === 'node' ? item.node : undefined,
+        memberCount: counts.memberCount,
+        excludedCount: counts.excludedCount,
+        onRemove: callbacks.onRemoveRelay,
+        onEditExclude: callbacks.onEditExclude,
       },
     }
   })
@@ -215,7 +151,9 @@ export function computeSwimlaneLayout(
   selectedExitId: string | null,
   tierModeOverride?: RelayTierMode,
   callbacks: LayoutCallbacks = {},
+  subscriptions?: SubscriptionSummary[],
 ): WorkbenchNode[] {
+  const subs = subscriptions ?? []
   const selectedExit =
     exits.find((e) => e.id === selectedExitId) ?? exits[0] ?? null
   const tierMode =
@@ -224,7 +162,7 @@ export function computeSwimlaneLayout(
     {
       id: LOCAL_DIRECT_NODE_ID,
       type: 'localDirect',
-      position: { x: SWIMLANE_COL_X.tier1, y: 24 },
+      position: { x: SWIMLANE_COL_X.local, y: 24 },
       draggable: false,
       data: { kind: 'localDirect' },
     },
@@ -244,7 +182,8 @@ export function computeSwimlaneLayout(
         t1Explicit,
         1,
         SWIMLANE_COL_X.tier1,
-        callbacks.onRemoveRelay,
+        callbacks,
+        subs,
       ),
     )
     if (tierMode === 'split2_tier') {
@@ -254,7 +193,8 @@ export function computeSwimlaneLayout(
           t2Explicit,
           2,
           SWIMLANE_COL_X.tier2,
-          callbacks.onRemoveRelay,
+          callbacks,
+          subs,
         ),
       )
     }

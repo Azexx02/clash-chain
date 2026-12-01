@@ -31,7 +31,6 @@ use parking_lot::Mutex;
 use std::sync::LazyLock;
 use std::{
     collections::HashMap,
-    env::current_exe,
     future::Future,
     path::{Path, PathBuf},
     process::Command as StdCommand,
@@ -369,16 +368,8 @@ pub(crate) fn trusted_service_evidence() -> Result<bool> {
 /// Stateless legacy façade over [`RUN_STATE`] retained for existing call sites.
 pub struct ServiceManager;
 
-fn service_core_path(clash_core: &str, bin_ext: &str) -> Result<PathBuf> {
-    let sibling = current_exe()
-        .map_err(|error| {
-            anyhow::anyhow!(
-                "failed to locate the current executable while resolving Service core {clash_core:?}: {error}"
-            )
-        })?
-        .with_file_name(format!("{clash_core}{bin_ext}"));
-
-    Ok(sibling)
+fn service_core_path(clash_core: &str, _bin_ext: &str) -> Result<PathBuf> {
+    crate::core::core_launcher::bundled_core_path(clash_core)
 }
 #[cfg(target_os = "macos")]
 fn escape_osascript_double_quoted_string(value: &str) -> String {
@@ -441,7 +432,7 @@ fn uninstall_service() -> Result<()> {
     logging!(info, Type::Service, "uninstall service");
 
     let uninstall_path =
-        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("clash-verge-service-uninstall.exe")))?;
+        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("clash-chain-service-uninstall.exe")))?;
 
     let status = run_maybe_elevated(&uninstall_path, true)?;
     ensure_uninstall_success(&status)
@@ -452,7 +443,7 @@ fn uninstall_service() -> Result<()> {
     logging!(info, Type::Service, "uninstall service");
 
     let uninstall_path = uninstaller_tool_path(|| {
-        Ok(tauri::utils::platform::current_exe()?.with_file_name("clash-verge-service-uninstall"))
+        Ok(tauri::utils::platform::current_exe()?.with_file_name("clash-chain-service-uninstall"))
     })?;
 
     let elevator = crate::utils::help::linux_elevator();
@@ -500,7 +491,7 @@ fn uninstall_service() -> Result<()> {
     logging!(info, Type::Service, "uninstall service");
 
     let uninstall_path =
-        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("clash-verge-service-uninstall")))?;
+        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("clash-chain-service-uninstall")))?;
 
     let uninstall_shell: String = uninstall_path.to_string_lossy().into_owned();
 
@@ -520,22 +511,19 @@ fn uninstall_service() -> Result<()> {
 }
 
 fn install_service() -> Result<()> {
-    let executable = current_exe()?;
     let cores = crate::config::IVerge::VALID_CLASH_CORES
         .iter()
         .map(|core| {
             let name = format!("{core}{}", std::env::consts::EXE_SUFFIX);
-            clash_verge_service_ipc::management::CoreSource {
-                path: executable.with_file_name(&name),
-                name,
-            }
+            let path = crate::core::core_launcher::bundled_core_path(core)?;
+            Ok(clash_verge_service_ipc::management::CoreSource { path, name })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>>>()?;
     invoke_service_install(&cores, false)
 }
 
 fn invoke_service_install(cores: &[clash_verge_service_ipc::management::CoreSource], core_only: bool) -> Result<()> {
-    let name = format!("clash-verge-service-install{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("clash-chain-service-install{}", std::env::consts::EXE_SUFFIX);
     #[cfg(target_os = "linux")]
     let installer = tauri::utils::platform::current_exe()?.with_file_name(&name);
     #[cfg(not(target_os = "linux"))]
@@ -2023,7 +2011,7 @@ mod tests {
                 &store,
                 super::ServiceStartRefusal {
                     code: code as u16,
-                    core_path: "/fixture/service-core/verge-mihomo".into(),
+                    core_path: "/fixture/service-core/chain-mihomo".into(),
                     message: "no administrator-approved copy is installed".into(),
                 },
             );
@@ -2049,7 +2037,7 @@ mod tests {
             &store,
             super::ServiceStartRefusal {
                 code: clash_verge_service_ipc::ServiceErrorCode::ProxyClearFailed as u16,
-                core_path: "/fixture/service-core/verge-mihomo".into(),
+                core_path: "/fixture/service-core/chain-mihomo".into(),
                 message: "SystemConfiguration operation failed: lock preferences (status 3002)".into(),
             },
         );
@@ -2136,7 +2124,7 @@ mod tests {
         assert!(
             !super::MACOS_SERVICE_INSTALL_MARKERS
                 .iter()
-                .any(|marker| marker == "/tmp/verge/clash-verge-service.sock")
+                .any(|marker| marker == "/tmp/verge/clash-chain-service.sock")
         );
     }
 

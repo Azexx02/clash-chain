@@ -40,15 +40,6 @@ pub struct ManualScanReport {
     pub entries: Vec<PathScanEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PrimaryGroupView {
-    pub name: String,
-    pub group_type: String,
-    pub now: Option<String>,
-    pub all: Vec<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BudgetStatusView {

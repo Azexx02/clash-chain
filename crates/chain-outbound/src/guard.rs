@@ -3,6 +3,7 @@ use crate::compiler::CompilationOutput;
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
 pub use crate::gateway::{Clock, MihomoGateway, SystemClock};
+use crate::history::HistoryStore;
 use crate::model::ProbeSettings;
 use crate::supervisor::{
     ExitGuardState, apply_active_path_meta, diagnose_distinct_entry_fault, is_path_broken, running_state,
@@ -21,10 +22,11 @@ pub struct ExitGuardEngine<G, C = SystemClock> {
     pub(crate) clock: Arc<C>,
     pub(crate) probe: RwLock<ProbeSettings>,
     pub(crate) static_active_exit_ids: RwLock<BTreeSet<String>>,
-    pub(crate) primary_select_groups: RwLock<Vec<String>>,
     pub(crate) active_exit_ids: RwLock<BTreeSet<String>>,
     pub(crate) exits: RwLock<HashMap<String, Arc<Mutex<ExitGuardState>>>>,
     pub(crate) baselines: RwLock<HashMap<String, String>>,
+    pub(crate) history: RwLock<HistoryStore>,
+    pub(crate) network_id: RwLock<String>,
     pub(crate) budget: Mutex<BudgetLedger>,
     pub(crate) change_tx: watch::Sender<u64>,
 }
@@ -37,10 +39,11 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             clock,
             probe: RwLock::new(probe),
             static_active_exit_ids: RwLock::new(BTreeSet::new()),
-            primary_select_groups: RwLock::new(Vec::new()),
             active_exit_ids: RwLock::new(BTreeSet::new()),
             exits: RwLock::new(HashMap::new()),
             baselines: RwLock::new(HashMap::new()),
+            history: RwLock::new(HistoryStore::default()),
+            network_id: RwLock::new("default-net".to_owned()),
             budget: Mutex::new(BudgetLedger::default()),
             change_tx,
         }
@@ -54,17 +57,22 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
     pub async fn sync_compilation(&self, compilation: &CompilationOutput, probe: ProbeSettings) {
         *self.probe.write().await = probe;
         *self.static_active_exit_ids.write().await = compilation.active_exit_ids.clone();
-        *self.primary_select_groups.write().await = compilation.primary_select_groups.clone();
         *self.active_exit_ids.write().await = compilation.active_exit_ids.clone();
 
-        let baselines = self.baselines.read().await;
+        let baselines = self.baselines.read().await.clone();
         let mut next = HashMap::new();
         for (exit_id, info) in &compilation.compiled_exits {
             let is_active = compilation.active_exit_ids.contains(exit_id);
-            let state = ExitGuardState::new(info.clone(), is_active, baselines.get(exit_id).cloned());
+            let mut state = ExitGuardState::new(info.clone(), is_active, baselines.get(exit_id).cloned());
+            if is_active && info.healthy && !info.paused {
+                let idx = self.pick_cold_start_path_idx(info).await;
+                if idx > 0 && idx < state.info.paths.len() {
+                    state.active_path_idx = idx;
+                    apply_active_path_meta(&mut state.telemetry, &state.info.paths[idx]);
+                }
+            }
             next.insert(exit_id.clone(), Arc::new(Mutex::new(state)));
         }
-        drop(baselines);
         *self.exits.write().await = next;
         self.bump_revision();
     }

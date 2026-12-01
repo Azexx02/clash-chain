@@ -7,7 +7,6 @@ use std::{
     sync::LazyLock,
     sync::atomic::{AtomicBool, Ordering},
 };
-use tauri_plugin_shell::ShellExt as _;
 use tokio::fs;
 use tristr::alias::String;
 
@@ -354,21 +353,20 @@ impl CoreConfigValidator {
         let clash_core = Config::verge().await.latest_arc().get_valid_clash_core();
         logging!(info, Type::Validate, "使用内核: {}", clash_core);
 
-        let app_handle = handle::Handle::app_handle();
         let app_dir = dirs::app_home_dir()?;
         let app_dir_str = dirs::path_to_str(&app_dir)?;
         logging!(info, Type::Validate, "验证目录: {}", app_dir_str);
 
-        let command = app_handle.shell().sidecar(clash_core.as_str()).map_err(|error| {
-            anyhow::anyhow!("failed to build validation command for core {clash_core:?}: {error:#}")
-        })?;
-        let command = command.args(["-t", "-d", app_dir_str, "-f", config_path]);
-        let output = command.output().await.map_err(|error| {
-            anyhow::anyhow!(
-                "failed to run validation core {clash_core:?} for config {config_path:?} in data directory {}: {error:#}",
-                app_dir.display()
-            )
-        })?;
+        let core_path = crate::core::core_launcher::resolve_core_binary(clash_core.as_str(), true)?;
+        let output = crate::core::core_launcher::run_core_validation(&core_path, &app_dir, config_path)
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "failed to run validation core {clash_core:?} ({}) for config {config_path:?} in data directory {}: {error:#}",
+                    core_path.display(),
+                    app_dir.display()
+                )
+            })?;
 
         let status = &output.status;
         let stderr = &output.stderr;

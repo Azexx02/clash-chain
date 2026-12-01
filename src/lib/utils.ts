@@ -18,3 +18,19 @@ export function formatBytes(bytes: number): string {
   const unit = units[exponent] ?? 'B'
   return `${scaled.toFixed(exponent === 0 ? 0 : 1)} ${unit}`
 }
+
+const TIME_SLOT_LABELS: Record<string, string> = {
+  T0: 'T0 深夜',
+  T1: 'T1 日间',
+  T2: 'T2 午后',
+  T3: 'T3 晚高峰',
+}
+
+export function formatTimeSlotLabel(
+  slot: string | null | undefined,
+): string | null {
+  if (!slot) {
+    return null
+  }
+  return TIME_SLOT_LABELS[slot] ?? slot
+}

@@ -247,7 +247,7 @@ fn push_physical_candidate<'a>(
     if key == exit_node.identity_key() {
         return;
     }
-    if is_excluded(&physical.display_name, item_exclude) || is_excluded(&physical.display_name, global_exclude) {
+    if is_excluded(physical, item_exclude) || is_excluded(physical, global_exclude) {
         return;
     }
     if seen_keys.insert(key) {
@@ -272,11 +272,13 @@ fn cap_by_entry_domain<'a>(nodes: Vec<&'a PhysicalNode>, max_per_entry: u16) -> 
     out
 }
 
-fn is_excluded(name: &str, patterns: &[String]) -> bool {
-    let lower = name.to_ascii_lowercase();
-    patterns
-        .iter()
-        .map(|p| p.trim().to_ascii_lowercase())
-        .filter(|p| !p.is_empty())
-        .any(|pat| lower.contains(&pat))
+fn is_excluded(physical: &PhysicalNode, patterns: &[String]) -> bool {
+    let lower = physical.display_name.to_ascii_lowercase();
+    patterns.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).any(|pat| {
+        if let Some(fp) = pat.strip_prefix("fp:") {
+            physical.fingerprint == fp
+        } else {
+            lower.contains(&pat.to_ascii_lowercase())
+        }
+    })
 }

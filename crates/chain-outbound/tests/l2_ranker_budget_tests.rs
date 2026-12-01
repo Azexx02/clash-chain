@@ -112,7 +112,7 @@ const fn tp(ttfb_ms: u32, kbps: u32) -> ThroughputSample {
     }
 }
 
-fn setup_workspace(mode2b: bool) -> (AssetPool, ChainWorkspaceConfig) {
+fn setup_workspace(dormant: bool) -> (AssetPool, ChainWorkspaceConfig) {
     let pool = AssetPool::from_raw_yaml([("p1", "Primary", PRIMARY_YAML), ("s2", "Aux", EXIT_YAML)]).unwrap();
     let exit_node = pool.subscription("s2").unwrap().nodes[0].to_node_ref();
     let nodes: Vec<_> = pool
@@ -123,18 +123,11 @@ fn setup_workspace(mode2b: bool) -> (AssetPool, ChainWorkspaceConfig) {
         .take(3)
         .map(|n| RelaySourceItem::Node { node: n.to_node_ref() })
         .collect();
-    let layer2_engine = if mode2b {
-        Layer2Engine::PrimarySubscription {
-            primary_source_id: "p1".to_owned(),
-        }
-    } else {
-        Layer2Engine::default()
-    };
     let ws = ChainWorkspaceConfig {
         routing: ClientRoutingConfig {
             mode: RoutingMode::Rule,
-            layer2_engine,
-            default_outbound: if mode2b {
+            layer2_engine: Layer2Engine::default(),
+            default_outbound: if dormant {
                 OutboundTarget::Direct
             } else {
                 OutboundTarget::ChainExit {
@@ -162,7 +155,7 @@ fn setup_workspace(mode2b: bool) -> (AssetPool, ChainWorkspaceConfig) {
 }
 
 #[tokio::test]
-async fn layer2b_dynamic_active_set_wakes_and_sleeps_zero_probes() {
+async fn global_dynamic_active_set_wakes_and_sleeps_zero_probes() {
     let (pool, ws) = setup_workspace(true);
     let compiled = compile_workspace(&ws, &pool, 17899).unwrap();
     assert!(compiled.active_exit_ids.is_empty());
@@ -178,15 +171,15 @@ async fn layer2b_dynamic_active_set_wakes_and_sleeps_zero_probes() {
     assert_eq!(gw.probe_calls.load(Ordering::Relaxed), 0);
     assert_eq!(gw.tp_calls.load(Ordering::Relaxed), 0);
 
-    // Selecting fixed exit in Mode 2B Streaming group activates it.
-    gw.select_group_proxy("Streaming", "_co.exit_us.sel").await.unwrap();
+    // Selecting fixed exit in GLOBAL activates it dynamically.
+    gw.select_group_proxy("GLOBAL", "_co.exit_us.sel").await.unwrap();
     let active = engine.refresh_dynamic_active_set().await;
     assert!(active.contains("exit_us"));
     let tel = engine.snapshot_telemetry().await;
     assert!(matches!(tel.get("exit_us").unwrap().state, ExitRuntimeState::ColdStart));
 
     // Selecting back to a normal proxy returns it to Dormant (zero probes).
-    gw.select_group_proxy("Streaming", "HK-01").await.unwrap();
+    gw.select_group_proxy("GLOBAL", "p1::HK-01").await.unwrap();
     let active_after = engine.refresh_dynamic_active_set().await;
     assert!(active_after.is_empty());
     let tel_after = engine.snapshot_telemetry().await;

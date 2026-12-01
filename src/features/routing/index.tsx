@@ -21,7 +21,6 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { BuiltinLayer2Editor } from '@/features/routing/BuiltinLayer2Editor'
 import { ClaimFormDialog } from '@/features/routing/ClaimFormDialog'
-import { Mode2BPanel } from '@/features/routing/Mode2BPanel'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
@@ -95,11 +94,6 @@ export function RoutingFeature() {
       setSaving(false)
     }
   }
-
-  const builtinKey =
-    routing.layer2Engine.type === 'builtin'
-      ? JSON.stringify(routing.layer2Engine)
-      : 'primary'
 
   return (
     <div className="flex flex-col gap-6">
@@ -194,89 +188,22 @@ export function RoutingFeature() {
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-4">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-primary" />
-              <span>
-                {routing.layer2Engine.type === 'builtin'
-                  ? '第 2 层：内置通用分流引擎 (Mode 2A)'
-                  : '第 2 层：主订阅策略组兼容 (Mode 2B)'}
-              </span>
-            </CardTitle>
-            <CardDescription>
-              {routing.layer2Engine.type === 'builtin'
-                ? '忽略机场自带的分流策略，完全由本软件编排直连、阻断与默认出站流水线'
-                : '保留单一主订阅原 rules 与 select 分组，固定出口自动注入顶部且不破坏第 1 层强锁'}
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-1 rounded-md border border-border bg-muted p-0.5">
-            <Button
-              size="sm"
-              variant={
-                routing.layer2Engine.type === 'builtin' ? 'default' : 'ghost'
-              }
-              disabled={saving}
-              onClick={() => {
-                if (routing.layer2Engine.type !== 'builtin') {
-                  void handleSaveLayer2({
-                    type: 'builtin',
-                    cn_direct: true,
-                    custom_direct: [],
-                    custom_reject: [],
-                  })
-                }
-              }}
-            >
-              Mode 2A 纯净
-            </Button>
-            <Button
-              size="sm"
-              variant={
-                routing.layer2Engine.type === 'primarySubscription'
-                  ? 'default'
-                  : 'ghost'
-              }
-              disabled={saving || subscriptions.length === 0}
-              onClick={() => {
-                const firstSub = subscriptions[0]?.sourceId
-                if (
-                  firstSub &&
-                  routing.layer2Engine.type !== 'primarySubscription'
-                ) {
-                  void handleSaveLayer2({
-                    type: 'primarySubscription',
-                    primary_source_id: firstSub,
-                  })
-                }
-              }}
-            >
-              Mode 2B 兼容
-            </Button>
-          </div>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-primary" />
+            <span>第 2 层：内置通用分流引擎 (Mode 2A)</span>
+          </CardTitle>
+          <CardDescription>
+            忽略第三方订阅自带的策略组与规则，完全由本软件编排直连、阻断与默认出站流水线
+          </CardDescription>
         </CardHeader>
         <CardContent>
-          {routing.layer2Engine.type === 'builtin' ? (
-            <BuiltinLayer2Editor
-              key={builtinKey}
-              engine={routing.layer2Engine}
-              saving={saving}
-              onSave={handleSaveLayer2}
-            />
-          ) : (
-            <Mode2BPanel
-              key={routing.layer2Engine.primary_source_id}
-              primarySourceId={routing.layer2Engine.primary_source_id}
-              subscriptions={subscriptions}
-              saving={saving}
-              onSelectPrimarySource={(sourceId) => {
-                void handleSaveLayer2({
-                  type: 'primarySubscription',
-                  primary_source_id: sourceId,
-                })
-              }}
-            />
-          )}
+          <BuiltinLayer2Editor
+            key={JSON.stringify(routing.layer2Engine)}
+            engine={routing.layer2Engine}
+            saving={saving}
+            onSave={handleSaveLayer2}
+          />
         </CardContent>
       </Card>
     </div>

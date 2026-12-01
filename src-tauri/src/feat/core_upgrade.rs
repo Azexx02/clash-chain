@@ -14,7 +14,6 @@ use crate::{
 use anyhow::{Context as _, Result, anyhow, bail};
 use clash_verge_logging::{Type, logging};
 use std::{
-    env::current_exe,
     ffi::OsStr,
     fs::File,
     path::{Path, PathBuf},
@@ -161,13 +160,13 @@ enum ServiceStaging {
     Refused,
 }
 
-/// The sidecar next to the app executable. On macOS development builds the Service runs a
-/// staged copy of this file, so writing here is what makes an upgrade survive the next start.
+/// The standalone core binary inside the application resources directory.
 fn managed_core_path(core: &str) -> Result<PathBuf> {
-    let extension = if cfg!(windows) { ".exe" } else { "" };
-    let path = current_exe()
-        .context("failed to locate the current executable")?
-        .with_file_name(format!("{core}{extension}"));
+    let path = crate::core::core_launcher::bundled_core_path(core)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to prepare core directory {}", parent.display()))?;
+    }
     Ok(path)
 }
 

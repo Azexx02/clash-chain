@@ -5,7 +5,7 @@ import type { ChainExit, ExitRuntimeState } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { cn, formatBytes } from '@/lib/utils'
+import { cn, formatBytes, formatTimeSlotLabel } from '@/lib/utils'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
@@ -58,6 +58,7 @@ export function ExitStatusCard({
   const [checking, setChecking] = useState(false)
 
   const badge = stateBadge(telemetry?.state)
+  const slotLabel = formatTimeSlotLabel(telemetry?.activeTimeSlot)
   const hopsText =
     telemetry && telemetry.activeHops.length > 0
       ? `${telemetry.activeHops.join(' → ')} → ${exit.exitNode.displayName}`
@@ -90,19 +91,33 @@ export function ExitStatusCard({
               {exit.displayName}
             </span>
           </div>
-          <Badge variant={badge.variant}>
-            {exit.paused && <Pause className="h-3 w-3" />}
-            {telemetry?.state.kind === 'frozen' && (
-              <ShieldAlert className="h-3 w-3" />
+          <div className="flex items-center gap-1.5">
+            {slotLabel && (
+              <Badge variant="outline" className="text-[10px]">
+                {slotLabel}
+              </Badge>
             )}
-            {selected && telemetry?.state.kind !== 'frozen' && (
-              <CheckCircle2 className="h-3 w-3" />
-            )}
-            <span>{badge.label}</span>
-          </Badge>
+            <Badge variant={badge.variant}>
+              {exit.paused && <Pause className="h-3 w-3" />}
+              {telemetry?.state.kind === 'frozen' && (
+                <ShieldAlert className="h-3 w-3" />
+              )}
+              {selected && telemetry?.state.kind !== 'frozen' && (
+                <CheckCircle2 className="h-3 w-3" />
+              )}
+              <span>{badge.label}</span>
+            </Badge>
+          </div>
         </div>
 
         <p className="truncate text-xs text-muted-foreground">{hopsText}</p>
+
+        {telemetry?.bottleneckHint?.detected && (
+          <p className="flex items-center gap-1 truncate rounded bg-warning/10 px-2 py-1 text-[11px] text-warning-foreground dark:text-warning">
+            <ShieldAlert className="h-3 w-3 shrink-0" />
+            <span className="truncate">{telemetry.bottleneckHint.reason}</span>
+          </p>
+        )}
 
         <div className="flex items-center justify-between gap-2 pt-1 text-xs">
           <div className="flex flex-wrap items-center gap-2 font-mono text-muted-foreground">

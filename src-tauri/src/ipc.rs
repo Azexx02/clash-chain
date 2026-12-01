@@ -108,8 +108,9 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::scan_chain_exit,
             cmd::cancel_chain_scan,
             cmd::apply_chain_exit_path,
-            cmd::get_primary_subscription_groups,
-            cmd::select_primary_group_proxy,
+            cmd::import_local_profile_file,
+            cmd::get_node_delays,
+            cmd::probe_node_delays,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         .dangerously_cast_bigints_to_number()

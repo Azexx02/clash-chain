@@ -1,7 +1,7 @@
 #!/bin/bash
-chmod +x /usr/bin/clash-verge-service-install
-chmod +x /usr/bin/clash-verge-service-uninstall
-chmod +x /usr/bin/clash-verge-service
+chmod +x /usr/bin/clash-chain-service-install
+chmod +x /usr/bin/clash-chain-service-uninstall
+chmod +x /usr/bin/clash-chain-service
 
 . /etc/os-release
 

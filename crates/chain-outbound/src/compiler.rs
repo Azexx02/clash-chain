@@ -1,10 +1,9 @@
-use crate::asset::{AssetPool, SubscriptionAsset};
+use crate::asset::AssetPool;
 use crate::dag::{CompiledPath, validate_exit_dag_with_pool};
-use crate::emit::{build_physical_proxies, emit_path_proxies, select_group};
+use crate::emit::{build_physical_proxies, emit_path_proxies, finalize_mode_2a_config, hidden_select_group};
 use crate::error::ChainError;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
-use crate::mode2b::finalize_config_output;
-use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, Layer2Engine, OutboundTarget, RoutingMode};
+use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, OutboundTarget, RoutingMode};
 use crate::prune::build_exit_paths;
 use crate::rules::{collect_active_exit_ids, describe_outbound_label};
 use crate::telemetry::{AlertSeverity, CompileAlert, GlobalBypassWarning};
@@ -14,6 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 #[derive(Debug, Clone)]
 pub struct CompiledExitInfo {
     pub exit_id: String,
+    pub exit_fingerprint: String,
     pub display_name: String,
     pub selector_group: String,
     pub paths: Vec<CompiledPath>,
@@ -31,7 +31,6 @@ pub struct CompilationOutput {
     pub active_exit_ids: BTreeSet<String>,
     pub compiled_exits: HashMap<String, CompiledExitInfo>,
     pub desired_selections: Vec<(String, String)>,
-    pub primary_select_groups: Vec<String>,
     pub alerts: Vec<CompileAlert>,
     pub global_bypass_warning: Option<GlobalBypassWarning>,
 }
@@ -41,14 +40,6 @@ pub fn compile_mode_2a(
     pool: &AssetPool,
     probe_port: u16,
 ) -> Result<CompilationOutput, ChainError> {
-    if matches!(
-        workspace.routing.layer2_engine,
-        Layer2Engine::PrimarySubscription { .. }
-    ) {
-        return Err(ChainError::UnsupportedEngine {
-            reason: "PrimarySubscription (Mode 2B) requires compile_workspace".to_owned(),
-        });
-    }
     compile_workspace(workspace, pool, probe_port)
 }
 
@@ -59,11 +50,9 @@ pub fn compile_workspace(
 ) -> Result<CompilationOutput, ChainError> {
     validate_workspace_exits(workspace, pool)?;
     let mut alerts = Vec::new();
-    let primary_sub = resolve_primary_subscription(workspace, pool, &mut alerts);
-    let primary_id = primary_sub.map(|sub| sub.source_id.as_str());
 
     let active_exit_ids = collect_active_exit_ids(workspace);
-    let mut compiled_proxies = build_physical_proxies(pool, primary_id);
+    let mut compiled_proxies = build_physical_proxies(pool);
     let mut proxy_groups = Vec::new();
     let mut compiled_exits = HashMap::new();
     let mut healthy_exits = HashSet::new();
@@ -77,7 +66,6 @@ pub fn compile_workspace(
             exit,
             pool,
             active_exit_ids.contains(&exit.id),
-            primary_id,
             &mut compiled_proxies,
             &mut proxy_groups,
             &mut probe_members,
@@ -90,11 +78,10 @@ pub fn compile_workspace(
         compiled_exits.insert(exit.id.clone(), info);
     }
 
-    let (config, primary_select_groups) = finalize_config_output(
+    let config = finalize_mode_2a_config(
         workspace,
         pool,
         probe_port,
-        primary_sub,
         compiled_proxies,
         proxy_groups,
         probe_members,
@@ -110,7 +97,6 @@ pub fn compile_workspace(
         active_exit_ids,
         compiled_exits,
         desired_selections,
-        primary_select_groups,
         alerts,
         global_bypass_warning,
     })
@@ -129,35 +115,10 @@ fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) 
     Ok(())
 }
 
-fn resolve_primary_subscription<'a>(
-    workspace: &ChainWorkspaceConfig,
-    pool: &'a AssetPool,
-    alerts: &mut Vec<CompileAlert>,
-) -> Option<&'a SubscriptionAsset> {
-    let Layer2Engine::PrimarySubscription { primary_source_id } = &workspace.routing.layer2_engine else {
-        return None;
-    };
-    let found = pool.subscription(primary_source_id);
-    if found.is_none() {
-        alerts.push(CompileAlert {
-            code: "PRIMARY_SUBSCRIPTION_MISSING".to_owned(),
-            severity: AlertSeverity::Warning,
-            message: format!(
-                "Primary subscription '{primary_source_id}' not found; fell back to Builtin Mode 2A rules"
-            ),
-            exit_id: None,
-            claim_id: None,
-        });
-    }
-    found
-}
-
-#[allow(clippy::too_many_arguments)]
 fn compile_single_exit(
     exit: &ChainExitConfig,
     pool: &AssetPool,
     is_active: bool,
-    primary_source_id: Option<&str>,
     compiled_proxies: &mut Vec<Value>,
     proxy_groups: &mut Vec<Value>,
     probe_members: &mut Vec<String>,
@@ -175,7 +136,7 @@ fn compile_single_exit(
             exit_id: Some(exit.id.clone()),
             claim_id: None,
         });
-        proxy_groups.push(select_group(&selector_group, &[String::from("REJECT")]));
+        proxy_groups.push(hidden_select_group(&selector_group, &[String::from("REJECT")]));
         return empty_unhealthy_exit(exit, selector_group);
     };
 
@@ -191,7 +152,7 @@ fn compile_single_exit(
             exit_id: Some(exit.id.clone()),
             claim_id: None,
         });
-        proxy_groups.push(select_group(&selector_group, &[String::from("REJECT")]));
+        proxy_groups.push(hidden_select_group(&selector_group, &[String::from("REJECT")]));
         return empty_unhealthy_exit(exit, selector_group);
     }
 
@@ -200,14 +161,14 @@ fn compile_single_exit(
     let mut relay_names = Vec::new();
     let mut relay_probes = Vec::new();
     for path in &paths {
-        emit_path_proxies(path, exit_phys, pool, primary_source_id, compiled_proxies);
+        emit_path_proxies(path, exit_phys, pool, compiled_proxies);
         path_objs.push(path.obj_name.clone());
         if is_active {
             probe_members.push(path.obj_name.clone());
         }
         for hop in &path.hops {
             if let Some(hop_phys) = pool.find_node(hop) {
-                let effective = hop_phys.effective_proxy_name(primary_source_id);
+                let effective = hop_phys.effective_proxy_name().to_owned();
                 if relay_names_seen.insert(effective.clone()) {
                     relay_names.push(effective.clone());
                     relay_probes.push((hop_phys.entry_domain.clone(), effective));
@@ -220,10 +181,11 @@ fn compile_single_exit(
     }
 
     let default_path_obj = path_objs.first().cloned().unwrap_or_else(|| "REJECT".to_owned());
-    proxy_groups.push(select_group(&selector_group, &path_objs));
+    proxy_groups.push(hidden_select_group(&selector_group, &path_objs));
 
     CompiledExitInfo {
         exit_id: exit.id.clone(),
+        exit_fingerprint: exit_phys.fingerprint.clone(),
         display_name: exit.display_name.clone(),
         selector_group,
         paths,
@@ -239,6 +201,7 @@ fn compile_single_exit(
 fn empty_unhealthy_exit(exit: &ChainExitConfig, selector_group: String) -> CompiledExitInfo {
     CompiledExitInfo {
         exit_id: exit.id.clone(),
+        exit_fingerprint: exit.exit_node.fingerprint.clone(),
         display_name: exit.display_name.clone(),
         selector_group,
         paths: Vec::new(),

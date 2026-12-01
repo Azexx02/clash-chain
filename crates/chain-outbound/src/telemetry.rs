@@ -1,3 +1,5 @@
+use crate::bottleneck::ExitBottleneckHint;
+use crate::history::TimeSlot;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -77,6 +79,10 @@ pub struct ExitTelemetry {
     pub consecutive_failures: u32,
     pub broken_paths: Vec<String>,
     pub last_check_ts: Option<u64>,
+    #[serde(default)]
+    pub active_time_slot: Option<TimeSlot>,
+    #[serde(default)]
+    pub bottleneck_hint: Option<ExitBottleneckHint>,
     pub message: Option<String>,
 }
 
@@ -98,6 +104,8 @@ impl ExitTelemetry {
             consecutive_failures: 0,
             broken_paths: Vec::new(),
             last_check_ts: None,
+            active_time_slot: None,
+            bottleneck_hint: None,
             message: None,
         }
     }

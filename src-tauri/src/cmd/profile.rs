@@ -1,7 +1,8 @@
 use super::{CmdResult, StringifyErr as _, WithErrorCode as _, coded_error};
 use crate::cmd::validate::{ValidationNoticeTarget, handle_validation_notice};
 use crate::config::profiles;
-use crate::core::notify::NoticeStatus;
+use crate::core::chain_runtime::ChainRuntimeService;
+use crate::core::notify::{NoticeStatus, Refresh, announce};
 use crate::utils::window_manager::WindowManager;
 use crate::{
     config::{
@@ -94,6 +95,10 @@ pub async fn import_profile(url: std::string::String, option: Option<PrfOption>)
         tracing::Span::current().record("uid", tracing::field::display(uid));
         handle::Handle::notify_profile_changed(uid);
     }
+    announce(Refresh::Profiles);
+    if let Err(err) = ChainRuntimeService::global().sync_after_profiles_change().await {
+        logging!(warn, Type::Config, "同步链式运行时配置失败: {err:#}");
+    }
 
     Ok(())
 }
@@ -132,6 +137,10 @@ pub async fn create_profile(item: ProfileCreate, file_data: Option<std::string::
                 .await
                 .with_error_code("PROFILE_CREATE_FAILED")?;
             logging_error!(Type::Timer, Timer::global().refresh().await);
+            announce(Refresh::Profiles);
+            if let Err(err) = ChainRuntimeService::global().sync_after_profiles_change().await {
+                logging!(warn, Type::Config, "新建配置同步链式运行时失败: {err:#}");
+            }
             Ok(())
         }
         Err(err) => Err(coded_error("PROFILE_CREATE_FAILED", err)),
@@ -143,7 +152,13 @@ pub async fn create_profile(item: ProfileCreate, file_data: Option<std::string::
 pub async fn update_profile(index: std::string::String, option: Option<PrfOption>) -> CmdResult {
     let index: String = index.into();
     match feat::update_profile(&index, option.as_ref(), true).await {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            announce(Refresh::Profiles);
+            if let Err(err) = ChainRuntimeService::global().sync_after_profiles_change().await {
+                logging!(warn, Type::Config, "更新订阅同步链式运行时失败: {err:#}");
+            }
+            Ok(())
+        }
         Err(e) => {
             logging!(error, Type::Cmd, "update profile failed: {e:#}");
             Err(coded_error("PROFILE_UPDATE_FAILED", e))
@@ -205,7 +220,11 @@ pub async fn delete_profile(index: std::string::String) -> CmdResult {
         if let Some(current) = current.as_ref() {
             handle::Handle::notify_profile_changed(current);
         }
+        ChainRuntimeService::global().sync_after_core_reload().await;
+    } else if let Err(err) = ChainRuntimeService::global().sync_after_profiles_change().await {
+        logging!(warn, Type::Config, "删除配置同步链式运行时失败: {err:#}");
     }
+    announce(Refresh::Profiles);
     logging_error!(Type::Timer, Timer::global().refresh().await);
     Ok(())
 }
@@ -414,6 +433,7 @@ pub async fn patch_profiles_config(profiles: ProfileSelection) -> CmdResult<Vali
         .map_err(|error| coded_error("PROFILE_SWITCH_FAILED", error))
 }
 
+#[allow(dead_code)]
 pub async fn patch_profiles_config_by_profile_index(profile_index: String) -> CmdResult<ValidationOutcome> {
     let profiles = ProfileSelection {
         current: Some(profile_index),

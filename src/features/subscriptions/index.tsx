@@ -2,9 +2,9 @@ import {
   AlertTriangle,
   Download,
   FilePlus2,
+  FolderOpen,
   Package,
   RefreshCw,
-  Trash2,
 } from 'lucide-react'
 import { useState } from 'react'
 
@@ -12,6 +12,7 @@ import {
   createLocalProfile,
   deleteProfileById,
   enhanceProfiles,
+  importLocalProfileFile,
   importProfileFromUrl,
   updateProfileById,
 } from '@/api/routing'
@@ -34,16 +35,9 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input, Textarea } from '@/components/ui/input'
+import { ProfileItemCard } from '@/features/subscriptions/ProfileItemCard'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
-
-function formatTimestamp(ts: number | null): string {
-  if (!ts) {
-    return '尚未记录更新时间'
-  }
-  const ms = ts > 1_000_000_000_000 ? ts : ts * 1000
-  return new Date(ms).toLocaleString()
-}
 
 export function SubscriptionsFeature() {
   const profiles = useRoutingStore((s) => s.profiles)
@@ -81,6 +75,21 @@ export function SubscriptionsFeature() {
     })
   }
 
+  const handleImportFile = async () => {
+    setBusyId('import-file')
+    setErrorMsg(null)
+    try {
+      const imported = await importLocalProfileFile()
+      if (imported) {
+        await refreshProfiles()
+      }
+    } catch (error) {
+      setErrorMsg(normalizeCommandError(error))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   const handleCreateLocal = () => {
     const name = localName.trim()
     if (!name || !localYaml.trim()) {
@@ -94,7 +103,9 @@ export function SubscriptionsFeature() {
     })
   }
 
-  const items = profiles?.items ?? []
+  const items = (profiles?.items ?? []).filter(
+    (item) => item.type === 'remote' || item.type === 'local',
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,12 +115,24 @@ export function SubscriptionsFeature() {
             订阅与资产解析
           </h1>
           <p className="text-xs text-muted-foreground">
-            在 Mode 2A
-            模式下，导入订阅仅提取可用代理节点、分组胶囊与指纹，忽略原配置分流规则
+            支持远程订阅 URL、本地 YAML
+            文件导入与节点片段创建，导入后立即同步资产池与运行内核
           </p>
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busyId !== null}
+            onClick={() => {
+              void handleImportFile()
+            }}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>{busyId === 'import-file' ? '导入中…' : '导入本地文件'}</span>
+          </Button>
+
           <Dialog open={localOpen} onOpenChange={setLocalOpen}>
             <DialogTrigger asChild>
               <Button size="sm" variant="outline">
@@ -211,70 +234,32 @@ export function SubscriptionsFeature() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>配置文件列表 ({items.length})</CardTitle>
-            <CardDescription>已持久化在配置目录中的订阅源</CardDescription>
+            <CardTitle>订阅与配置列表 ({items.length})</CardTitle>
+            <CardDescription>
+              已过滤内部覆写与脚本碎片，仅展示订阅与本地配置文件
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             {items.length === 0 ? (
               <p className="text-xs text-muted-foreground">暂无配置文件</p>
             ) : (
-              items.map((item) => {
-                const uid = item.uid
-                return (
-                  <div
-                    key={uid ?? `${item.name ?? 'item'}-${item.type ?? 't'}`}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium text-foreground">
-                          {item.name ?? uid}
-                        </span>
-                        <Badge variant="outline">
-                          {item.type ?? 'unknown'}
-                        </Badge>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        更新时间：{formatTimestamp(item.updated)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {item.type === 'remote' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busyId !== null || !uid}
-                          onClick={() => {
-                            if (!uid) {
-                              return
-                            }
-                            void runAction(`update:${uid}`, async () => {
-                              await updateProfileById(uid)
-                            })
-                          }}
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyId !== null || !uid}
-                        onClick={() => {
-                          if (!uid) {
-                            return
-                          }
-                          void runAction(`delete:${uid}`, async () => {
-                            await deleteProfileById(uid)
-                          })
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
-                      </Button>
-                    </div>
-                  </div>
-                )
-              })
+              items.map((item) => (
+                <ProfileItemCard
+                  key={item.uid ?? `${item.name ?? 'item'}-${item.type ?? 't'}`}
+                  item={item}
+                  busyId={busyId}
+                  onUpdate={(uid) => {
+                    void runAction(`update:${uid}`, async () => {
+                      await updateProfileById(uid)
+                    })
+                  }}
+                  onDelete={(uid) => {
+                    void runAction(`delete:${uid}`, async () => {
+                      await deleteProfileById(uid)
+                    })
+                  }}
+                />
+              ))
             )}
           </CardContent>
         </Card>

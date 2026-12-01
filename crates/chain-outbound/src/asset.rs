@@ -20,28 +20,14 @@ pub struct PhysicalNode {
 
 impl PhysicalNode {
     #[must_use]
-    pub fn effective_proxy_name(&self, primary_source_id: Option<&str>) -> String {
-        let is_primary = primary_source_id == Some(self.source_id.as_str());
-        if is_primary
-            && !self.raw_name.starts_with(RESERVED_OBJECT_PREFIX)
-            && !matches!(
-                self.raw_name.as_str(),
-                "DIRECT" | "REJECT" | "GLOBAL" | "PASS" | "REJECT-DROP"
-            )
-        {
-            self.raw_name.clone()
-        } else {
-            self.namespaced_name.clone()
-        }
+    pub const fn effective_proxy_name(&self) -> &str {
+        self.namespaced_name.as_str()
     }
 
     #[must_use]
-    pub fn mapping_for(&self, primary_source_id: Option<&str>) -> Mapping {
+    pub fn mapping_for(&self) -> Mapping {
         let mut m = self.raw_mapping.clone();
-        m.insert(
-            Value::from("name"),
-            Value::from(self.effective_proxy_name(primary_source_id)),
-        );
+        m.insert(Value::from("name"), Value::from(self.namespaced_name.as_str()));
         m
     }
 
@@ -69,10 +55,6 @@ pub struct SubscriptionAsset {
     pub label: String,
     pub nodes: Vec<PhysicalNode>,
     pub groups: Vec<SourceGroupCapsule>,
-    pub raw_proxy_groups: Vec<Value>,
-    pub raw_rules: Vec<String>,
-    pub raw_proxy_providers: Option<Mapping>,
-    pub raw_rule_providers: Option<Mapping>,
     pub warnings: Vec<String>,
 }
 
@@ -122,30 +104,11 @@ impl SubscriptionAsset {
         }
 
         let groups = parse_group_capsules(&source_id, mapping, &name_to_fp);
-        let raw_proxy_groups = mapping
-            .get("proxy-groups")
-            .and_then(Value::as_sequence)
-            .cloned()
-            .unwrap_or_default();
-        let raw_rules = mapping
-            .get("rules")
-            .and_then(Value::as_sequence)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        let raw_proxy_providers = mapping.get("proxy-providers").and_then(Value::as_mapping).cloned();
-        let raw_rule_providers = mapping.get("rule-providers").and_then(Value::as_mapping).cloned();
         Self {
             source_id,
             label,
             nodes,
             groups,
-            raw_proxy_groups,
-            raw_rules,
-            raw_proxy_providers,
-            raw_rule_providers,
             warnings,
         }
     }

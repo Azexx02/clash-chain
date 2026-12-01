@@ -1,24 +1,21 @@
 use crate::asset::{AssetPool, PhysicalNode};
+use crate::compiler::CompiledExitInfo;
 use crate::dag::CompiledPath;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
-use crate::model::RoutingMode;
+use crate::model::{ChainExitConfig, ChainWorkspaceConfig, OutboundTarget, RoutingMode};
+use crate::rules::{build_managed_dns, build_mode_2a_rules};
+use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::{Mapping, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-pub(crate) fn build_physical_proxies(pool: &AssetPool, primary_source_id: Option<&str>) -> Vec<Value> {
+pub(crate) fn build_physical_proxies(pool: &AssetPool) -> Vec<Value> {
     pool.all_nodes()
         .into_iter()
-        .map(|node| Value::Mapping(node.mapping_for(primary_source_id)))
+        .map(|node| Value::Mapping(node.mapping_for()))
         .collect()
 }
 
-pub(crate) fn emit_path_proxies(
-    path: &CompiledPath,
-    exit_phys: &PhysicalNode,
-    pool: &AssetPool,
-    primary_source_id: Option<&str>,
-    out: &mut Vec<Value>,
-) {
+pub(crate) fn emit_path_proxies(path: &CompiledPath, exit_phys: &PhysicalNode, pool: &AssetPool, out: &mut Vec<Value>) {
     match path.hops.as_slice() {
         [] => {
             let mut m = exit_phys.raw_mapping.clone();
@@ -30,10 +27,7 @@ pub(crate) fn emit_path_proxies(
             let Some(r1_phys) = pool.find_node(r1) else { return };
             let mut m = exit_phys.raw_mapping.clone();
             m.insert(Value::from("name"), Value::from(path.obj_name.clone()));
-            m.insert(
-                Value::from("dialer-proxy"),
-                Value::from(r1_phys.effective_proxy_name(primary_source_id)),
-            );
+            m.insert(Value::from("dialer-proxy"), Value::from(r1_phys.effective_proxy_name()));
             out.push(Value::Mapping(m));
         }
         [r1, r2, ..] => {
@@ -44,10 +38,7 @@ pub(crate) fn emit_path_proxies(
             };
             let mut hop2 = r2_phys.raw_mapping.clone();
             hop2.insert(Value::from("name"), Value::from(r2_obj.clone()));
-            hop2.insert(
-                Value::from("dialer-proxy"),
-                Value::from(r1_phys.effective_proxy_name(primary_source_id)),
-            );
+            hop2.insert(Value::from("dialer-proxy"), Value::from(r1_phys.effective_proxy_name()));
             out.push(Value::Mapping(hop2));
 
             let mut exit_map = exit_phys.raw_mapping.clone();
@@ -58,12 +49,109 @@ pub(crate) fn emit_path_proxies(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finalize_mode_2a_config(
+    workspace: &ChainWorkspaceConfig,
+    pool: &AssetPool,
+    probe_port: u16,
+    compiled_proxies: Vec<Value>,
+    mut proxy_groups: Vec<Value>,
+    probe_members: Vec<String>,
+    compiled_exits: &HashMap<String, CompiledExitInfo>,
+    healthy_exits: &HashSet<String>,
+    desired_selections: &mut Vec<(String, String)>,
+    alerts: &mut Vec<CompileAlert>,
+) -> Mapping {
+    let visible = build_visible_outbounds(&workspace.chain_exits, compiled_exits, pool);
+    let default_target = resolve_outbound_target(
+        &workspace.routing.default_outbound,
+        healthy_exits,
+        pool,
+        alerts,
+        "DEFAULT_OUTBOUND_FAIL_CLOSED",
+    );
+    let global_target = resolve_outbound_target(
+        &workspace.routing.global_outbound,
+        healthy_exits,
+        pool,
+        alerts,
+        "GLOBAL_OUTBOUND_FAIL_CLOSED",
+    );
+
+    proxy_groups.push(build_default_outbound_group(&visible, &default_target));
+    proxy_groups.push(build_global_group(&visible, &global_target));
+    proxy_groups.push(build_probe_group(probe_members, pool));
+    desired_selections.push((
+        format!("{RESERVED_OBJECT_PREFIX}default_outbound"),
+        default_target.clone(),
+    ));
+    desired_selections.push(("GLOBAL".to_owned(), global_target));
+
+    let rules = build_mode_2a_rules(workspace, pool, healthy_exits, &default_target, alerts);
+    assemble_mihomo_mapping(
+        workspace.routing.mode,
+        probe_port,
+        compiled_proxies,
+        proxy_groups,
+        build_managed_dns(pool),
+        rules,
+    )
+}
+
+fn build_visible_outbounds(
+    exits: &[ChainExitConfig],
+    compiled_exits: &HashMap<String, CompiledExitInfo>,
+    pool: &AssetPool,
+) -> Vec<String> {
+    let mut members = Vec::new();
+    for exit in exits {
+        if let Some(info) = compiled_exits.get(&exit.id)
+            && info.healthy
+        {
+            members.push(info.selector_group.clone());
+        }
+    }
+    for node in pool.all_nodes() {
+        members.push(node.effective_proxy_name().to_owned());
+    }
+    members.push("DIRECT".to_owned());
+    members
+}
+
+fn resolve_outbound_target(
+    target: &OutboundTarget,
+    healthy_exits: &HashSet<String>,
+    pool: &AssetPool,
+    alerts: &mut Vec<CompileAlert>,
+    code: &str,
+) -> String {
+    match target {
+        OutboundTarget::ChainExit { exit_id } => {
+            if healthy_exits.contains(exit_id) {
+                return format!("{RESERVED_OBJECT_PREFIX}{exit_id}.sel");
+            }
+            alerts.push(CompileAlert {
+                code: code.to_owned(),
+                severity: AlertSeverity::Error,
+                message: format!("Selected fixed exit '{exit_id}' is unavailable; sealed to REJECT"),
+                exit_id: Some(exit_id.clone()),
+                claim_id: None,
+            });
+            "REJECT".to_owned()
+        }
+        OutboundTarget::RegularNode { node } => pool
+            .find_node(node)
+            .map_or_else(|| "DIRECT".to_owned(), |phys| phys.effective_proxy_name().to_owned()),
+        OutboundTarget::Direct => "DIRECT".to_owned(),
+    }
+}
+
 pub(crate) fn build_default_outbound_group(visible: &[String], target: &str) -> Value {
     let mut members = visible.to_vec();
     if target == "REJECT" && !members.iter().any(|m| m == "REJECT") {
         members.push("REJECT".to_owned());
     }
-    select_group(&format!("{RESERVED_OBJECT_PREFIX}default_outbound"), &members)
+    hidden_select_group(&format!("{RESERVED_OBJECT_PREFIX}default_outbound"), &members)
 }
 
 pub(crate) fn build_global_group(visible: &[String], target: &str) -> Value {
@@ -88,7 +176,7 @@ pub(crate) fn build_probe_group(mut probe_members: Vec<String>, pool: &AssetPool
     if seen.insert("DIRECT".to_owned()) {
         probe_members.push("DIRECT".to_owned());
     }
-    select_group(&format!("{RESERVED_OBJECT_PREFIX}probe_sel"), &probe_members)
+    hidden_select_group(&format!("{RESERVED_OBJECT_PREFIX}probe_sel"), &probe_members)
 }
 
 pub(crate) fn assemble_mihomo_mapping(
@@ -128,6 +216,14 @@ pub(crate) fn select_group(name: &str, members: &[String]) -> Value {
         Value::Sequence(members.iter().map(|s| Value::String(s.clone())).collect()),
     );
     Value::Mapping(map)
+}
+
+pub(crate) fn hidden_select_group(name: &str, members: &[String]) -> Value {
+    let mut val = select_group(name, members);
+    if let Some(map) = val.as_mapping_mut() {
+        map.insert(Value::from("hidden"), Value::Bool(true));
+    }
+    val
 }
 
 fn probe_listener_value(probe_port: u16) -> Value {

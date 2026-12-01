@@ -14,6 +14,7 @@ use tauri_plugin_mihomo::models::{Proxy, ProxyType, Rule};
 use tristr::alias::String;
 
 /// Toggle proxy profile
+#[allow(dead_code)]
 pub async fn toggle_proxy_profile(profile_index: String) {
     if let Err(err) = cmd::patch_profiles_config_by_profile_index(profile_index.clone()).await {
         logging!(

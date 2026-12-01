@@ -20,6 +20,10 @@ pub trait MihomoGateway: Send + Sync {
 
 pub trait Clock: Send + Sync {
     fn now_unix_secs(&self) -> u64;
+
+    fn local_hour(&self) -> u8 {
+        u8::try_from((self.now_unix_secs() / 3600) % 24).unwrap_or(0)
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -28,5 +32,10 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn now_unix_secs(&self) -> u64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    }
+
+    fn local_hour(&self) -> u8 {
+        use chrono::Timelike as _;
+        u8::try_from(chrono::Local::now().hour()).unwrap_or(0)
     }
 }

@@ -6,7 +6,7 @@ use chain_outbound::model::{
     RelayPoolConfig, RelaySourceItem, RelayTierMode, RoutingMode,
 };
 use chain_outbound::telemetry::AlertSeverity;
-use chain_outbound::{AssetPool, compile_mode_2a, rebind_workspace, validate_exit_dag};
+use chain_outbound::{AssetPool, build_exit_paths, compile_mode_2a, rebind_workspace, validate_exit_dag};
 use serde_yaml_ng::Value;
 
 const SUB_A_YAML: &str = r#"
@@ -155,4 +155,70 @@ fn dag_allows_zero_hop_manual_direct_and_rejects_self_loop() {
         hops: vec![exit.exit_node.clone()],
     });
     assert!(validate_exit_dag(&exit).is_err());
+}
+
+#[test]
+fn fp_exclusion_targets_exact_node_and_internal_groups_are_hidden() {
+    assert_eq!(DirectToExitPolicy::default(), DirectToExitPolicy::Candidate);
+
+    let sub_yaml = r#"
+proxies:
+  - { name: "HK-01", type: ss, server: hk1.relay.example.com, port: 8388, cipher: aes-128-gcm, password: "p1" }
+  - { name: "HK-01-Backup", type: ss, server: hk2.relay.example.com, port: 8388, cipher: aes-128-gcm, password: "p2" }
+  - { name: "US-Static", type: socks5, server: 80.174.176.197, port: 1080, username: u1, password: p1 }
+"#;
+    let pool = AssetPool::from_raw_yaml([("s1", "Sub", sub_yaml)]).unwrap();
+    let sub = pool.subscription("s1").unwrap();
+    let hk1 = &sub.nodes[0];
+    let hk2 = &sub.nodes[1];
+    let us_exit = sub.nodes[2].to_node_ref();
+
+    let exit = ChainExitConfig {
+        id: "exit_us".to_owned(),
+        display_name: "US-Office".to_owned(),
+        exit_node: us_exit,
+        direct_to_exit: DirectToExitPolicy::default(),
+        paused: false,
+        relay_pool: RelayPoolConfig {
+            tier_mode: RelayTierMode::Unified,
+            tier1_sources: vec![RelaySourceItem::Subscription {
+                source_id: "s1".to_owned(),
+                label: "Sub".to_owned(),
+                exclude: vec![format!("fp:{}", hk1.fingerprint)],
+            }],
+            tier2_sources: Vec::new(),
+            exclude: Vec::new(),
+            max_per_entry: 2,
+        },
+        manual_route: ManualRouteConfig::default(),
+    };
+
+    let paths = build_exit_paths(&exit, &pool);
+    assert!(
+        !paths
+            .iter()
+            .any(|p| p.hops.iter().any(|h| h.fingerprint == hk1.fingerprint))
+    );
+    assert!(
+        paths
+            .iter()
+            .any(|p| p.hops.iter().any(|h| h.fingerprint == hk2.fingerprint))
+    );
+    assert!(paths.iter().any(|p| p.hops.is_empty()));
+
+    let workspace = ChainWorkspaceConfig {
+        chain_exits: vec![exit],
+        ..ChainWorkspaceConfig::default()
+    };
+    let out = compile_mode_2a(&workspace, &pool, 17899).unwrap();
+    let groups = out.config.get("proxy-groups").and_then(Value::as_sequence).unwrap();
+    for g in groups {
+        let name = g.get("name").and_then(Value::as_str).unwrap();
+        let hidden = g.get("hidden").and_then(Value::as_bool) == Some(true);
+        if name.starts_with("_co.") {
+            assert!(hidden, "expected {name} to be hidden");
+        } else if name == "GLOBAL" {
+            assert!(!hidden, "GLOBAL must stay visible");
+        }
+    }
 }

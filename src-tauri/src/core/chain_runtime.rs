@@ -39,7 +39,7 @@ pub struct ChainSnapshotView {
 pub struct ChainRuntimeService {
     probe_port: u16,
     pub(crate) workspace: RwLock<ChainWorkspaceConfig>,
-    asset_pool: RwLock<AssetPool>,
+    pub(crate) asset_pool: RwLock<AssetPool>,
     pub(crate) last_compilation: RwLock<Option<CompilationOutput>>,
     pub(crate) guard: Arc<ExitGuardEngine<TauriMihomoGateway, SystemClock>>,
     supervisor: GuardSupervisor,
@@ -71,7 +71,9 @@ impl ChainRuntimeService {
             Ok(None) => {}
             Err(err) => logging!(warn, Type::Config, "Failed to load chain_outbound.yaml: {err:#}"),
         }
-        self.start_telemetry_forwarder();
+        self.init_l3_history_and_network().await;
+        let token = self.lifecycle_token.lock().child_token();
+        self.spawn_l3_telemetry_forwarder(token);
         if let Err(err) = self.rebuild_from_current_profiles().await {
             logging!(warn, Type::Core, "Initial chain-outbound rebuild skipped: {err:#}");
         }
@@ -112,7 +114,14 @@ impl ChainRuntimeService {
 
         if !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
             let mihomo = Handle::mihomo();
-            for (group, target) in &compiled.desired_selections {
+            let telemetry = self.guard.snapshot_telemetry().await;
+            for (group, default_target) in &compiled.desired_selections {
+                let target = group
+                    .strip_prefix("_co.")
+                    .and_then(|s| s.strip_suffix(".sel"))
+                    .and_then(|id| telemetry.get(id))
+                    .and_then(|t| t.active_path_obj.as_deref())
+                    .unwrap_or(default_target.as_str());
                 if let Err(err) = mihomo.select_node_for_group(group, target).await {
                     logging!(
                         warn,
@@ -143,6 +152,16 @@ impl ChainRuntimeService {
             self.supervisor.stop().await;
         }
         Handle::notify_chain_state_changed();
+        AsyncHandler::spawn(|| async {
+            if !Handle::global().is_exiting() {
+                Self::global().refresh_network_and_persist_history().await;
+                clash_verge_logging::logging_error!(Type::Tray, crate::core::tray::Tray::global().update_menu().await);
+                clash_verge_logging::logging_error!(
+                    Type::Tray,
+                    crate::core::tray::Tray::global().update_tooltip().await
+                );
+            }
+        });
     }
 
     pub async fn snapshot(&self) -> Result<ChainSnapshotView> {
@@ -281,7 +300,9 @@ impl ChainRuntimeService {
         F: FnOnce(&mut ChainWorkspaceConfig) -> Result<()>,
     {
         let pool = load_asset_pool(&Config::profiles().await.latest_arc()).await?;
-        let mut candidate = self.workspace.read().await.clone();
+        let prev_workspace = self.workspace.read().await.clone();
+        let prev_pool = self.asset_pool.read().await.clone();
+        let mut candidate = prev_workspace.clone();
         f(&mut candidate)?;
         let _ = compile_workspace(&candidate, &pool, self.probe_port)?;
 
@@ -289,19 +310,12 @@ impl ChainRuntimeService {
         *self.asset_pool.write().await = pool;
         *self.workspace.write().await = candidate;
 
-        if matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
-            self.rebuild_from_current_profiles().await?;
-        } else {
-            let outcome = CoreManager::global().update_config_forced().await?;
-            if !outcome.is_valid() {
-                anyhow::bail!("core configuration validation failed: {outcome}");
-            }
-        }
+        self.apply_or_rollback_workspace(prev_workspace, prev_pool).await?;
         self.sync_after_core_reload().await;
         self.snapshot().await
     }
 
-    async fn rebuild_from_current_profiles(&self) -> Result<()> {
+    pub(crate) async fn rebuild_from_current_profiles(&self) -> Result<()> {
         let profiles = Config::profiles().await.latest_arc();
         let pool = load_asset_pool(&profiles).await?;
         let mut ws = self.workspace.read().await.clone();
@@ -315,24 +329,6 @@ impl ChainRuntimeService {
         *self.workspace.write().await = ws;
         *self.last_compilation.write().await = Some(stored);
         Ok(())
-    }
-
-    fn start_telemetry_forwarder(&self) {
-        let token = self.lifecycle_token.lock().child_token();
-        let mut rx = self.guard.subscribe();
-        AsyncHandler::spawn(move || async move {
-            loop {
-                tokio::select! {
-                    () = token.cancelled() => return,
-                    res = rx.changed() => {
-                        if res.is_err() {
-                            return;
-                        }
-                        Handle::notify_chain_state_changed();
-                    }
-                }
-            }
-        });
     }
 }
 

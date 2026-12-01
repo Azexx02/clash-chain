@@ -156,8 +156,17 @@ pub(crate) async fn read_workspace_from_disk() -> Result<Option<ChainWorkspaceCo
     let raw = fs::read_to_string(&path)
         .await
         .with_context(|| format!("reading {}", path.display()))?;
-    let parsed: ChainWorkspaceConfig =
-        serde_yaml_ng::from_str(&raw).with_context(|| format!("parsing {}", path.display()))?;
+    let (parsed, migrated) = chain_outbound::parse_workspace_yaml_with_migration(&raw)
+        .with_context(|| format!("parsing {}", path.display()))?;
+    if migrated {
+        clash_verge_logging::logging!(
+            info,
+            clash_verge_logging::Type::Config,
+            "Migrated legacy Mode 2B workspace config at {} to Mode 2A",
+            path.display()
+        );
+        persist_workspace(&parsed).await?;
+    }
     Ok(Some(parsed))
 }
 

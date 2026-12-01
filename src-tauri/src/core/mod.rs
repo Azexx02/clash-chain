@@ -4,6 +4,8 @@ pub mod backup;
 pub mod chain_gateway;
 pub mod chain_runtime;
 pub mod chain_scan;
+pub mod chain_sync;
+pub mod core_launcher;
 pub mod hotkey;
 pub mod lightweight;
 pub mod listener;

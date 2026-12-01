@@ -28,6 +28,7 @@ import {
   patchVergeConfig,
 } from '@/api/routing'
 import { normalizeCommandError } from '@/api/tauri'
+import { useTelemetryStore } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
 type LoadState =
@@ -121,6 +122,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
           ])
         applyChainSnapshot(snapshot)
         set({ verge, profiles, runtimeState, clashInfo })
+        void useTelemetryStore.getState().hydrateNodeDelays()
       } catch (error) {
         set({
           loadState: { status: 'error', reason: normalizeCommandError(error) },
@@ -156,6 +158,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
         const snapshot = await fetchChainSnapshot()
         set({ profiles })
         applyChainSnapshot(snapshot)
+        void useTelemetryStore.getState().hydrateNodeDelays()
       } catch (error) {
         set({ actionError: normalizeCommandError(error) })
       }

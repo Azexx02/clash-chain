@@ -40,9 +40,9 @@ pub enum RelaySourceItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DirectToExitPolicy {
-    #[default]
     Off,
     FallbackOnly,
+    #[default]
     Candidate,
 }
 
@@ -174,9 +174,6 @@ pub enum Layer2Engine {
         #[serde(default)]
         custom_reject: Vec<String>,
     },
-    PrimarySubscription {
-        primary_source_id: String,
-    },
 }
 
 impl Default for Layer2Engine {
@@ -197,9 +194,6 @@ pub enum OutboundTarget {
     },
     RegularNode {
         node: NodeRef,
-    },
-    PrimaryGroup {
-        group_name: String,
     },
     #[default]
     Direct,

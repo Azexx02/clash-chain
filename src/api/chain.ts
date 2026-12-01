@@ -21,7 +21,6 @@ import {
   type NodeRef,
   type OutboundTarget,
   type PathScanEntry_Serialize,
-  type PrimaryGroupView_Serialize,
   type ProbeSettings_Serialize,
   type RelaySourceItem_Serialize,
   type RelayTierMode,
@@ -43,7 +42,6 @@ export type Layer1Claim = Layer1Claim_Serialize
 export type Layer2Engine = Layer2Engine_Serialize
 export type ManualScanReport = ManualScanReport_Serialize
 export type PathScanEntry = PathScanEntry_Serialize
-export type PrimaryGroupView = PrimaryGroupView_Serialize
 export type ProbeSettings = ProbeSettings_Serialize
 export type RelaySourceItem = RelaySourceItem_Serialize
 
@@ -129,15 +127,12 @@ export function applyChainExitPath(
   return invokeSafe(() => commands.applyChainExitPath(exitId, pathObj))
 }
 
-export function getPrimarySubscriptionGroups(): Promise<PrimaryGroupView[]> {
-  return invokeSafe(() => commands.getPrimarySubscriptionGroups())
+export function fetchNodeDelays(): Promise<Record<string, number>> {
+  return invokeSafe(() => commands.getNodeDelays())
 }
 
-export function selectPrimaryGroupProxy(
-  groupName: string,
-  proxyName: string,
-): Promise<null> {
-  return invokeSafe(() =>
-    commands.selectPrimaryGroupProxy(groupName, proxyName),
-  )
+export function probeNodeDelays(
+  nodes: NodeRef[],
+): Promise<Record<string, number | null>> {
+  return invokeSafe(() => commands.probeNodeDelays(nodes))
 }

@@ -1,7 +1,9 @@
+use crate::bottleneck::refresh_exit_bottleneck;
 use crate::budget::qualifies_challenger;
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
 use crate::guard::{Clock, ExitGuardEngine, MihomoGateway};
+use crate::history::{TimeSlot, apply_slot_transition};
 use crate::model::ProbeSettings;
 use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_path_broken, running_state};
 use crate::telemetry::{ExitRuntimeState, FreezeReason, PathOrigin};
@@ -12,6 +14,7 @@ const SHORTLIST_TARGET: usize = 5;
 const HYSTERESIS_K: u32 = 2;
 const QUALITY_COOLDOWN_SECS: u64 = 900;
 const KEEPWARM_INTERVAL_SECS: u64 = 14_400;
+const BOTTLENECK_BACKOFF_SECS: u64 = 21_600;
 const BACKOFF_SCHEDULE_SECS: [u64; 3] = [3_600, 7_200, 14_400];
 
 impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
@@ -26,16 +29,23 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         }
 
         let now = self.clock.now_unix_secs();
+        let slot = TimeSlot::from_hour(self.clock.local_hour());
         let mut state = lock.lock().await;
         let Some(active) = eligible_active_path(&state) else {
             return Ok(());
         };
+        state.telemetry.active_time_slot = Some(slot);
+        let slot_deferred = apply_slot_transition(&mut state.ranker, slot, now);
         if matches!(active.origin, PathOrigin::ManualPrimary | PathOrigin::ManualBackup)
             || (state.ranker.next_rank_ts > 0 && now < state.ranker.next_rank_ts)
         {
             if now >= state.ranker.next_keepwarm_ts {
                 self.run_keepwarm_probes(&state, &probe).await;
                 state.ranker.next_keepwarm_ts = now.saturating_add(KEEPWARM_INTERVAL_SECS);
+            }
+            drop(state);
+            if slot_deferred {
+                self.bump_revision();
             }
             return Ok(());
         }
@@ -62,13 +72,18 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
 
         self.measure_shortlist_paths(exit_id, &mut state, &probe, &shortlist, &active, now)
             .await;
+        refresh_exit_bottleneck(&mut state);
         let switched = self
             .evaluate_and_switch(&mut state, &probe, &shortlist, &active, now)
             .await?;
 
         if !switched {
             state.telemetry.state = running_state(&active, state.active_path_idx > 0);
-            let wait_secs = BACKOFF_SCHEDULE_SECS[state.ranker.backoff_step.min(BACKOFF_SCHEDULE_SECS.len() - 1)];
+            let wait_secs = if state.ranker.bottleneck_detected {
+                BOTTLENECK_BACKOFF_SECS
+            } else {
+                BACKOFF_SCHEDULE_SECS[state.ranker.backoff_step.min(BACKOFF_SCHEDULE_SECS.len() - 1)]
+            };
             state.ranker.backoff_step = (state.ranker.backoff_step + 1).min(BACKOFF_SCHEDULE_SECS.len() - 1);
             state.ranker.next_rank_ts = now.saturating_add(wait_secs);
             state.ranker.next_keepwarm_ts = now.saturating_add(KEEPWARM_INTERVAL_SECS);
@@ -90,12 +105,16 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         let mut used_ids: HashSet<String> = HashSet::from([active.path_id.clone()]);
         let mut used_entries: HashSet<String> = HashSet::from([active.entry_domain.clone()]);
 
-        for path in state
+        let mut auto1: Vec<CompiledPath> = state
             .info
             .paths
             .iter()
             .filter(|p| p.origin == PathOrigin::Auto1Hop && !is_path_broken(state, p, now))
-        {
+            .cloned()
+            .collect();
+        self.sort_auto1_by_prior(&mut auto1, &state.info.exit_fingerprint, now)
+            .await;
+        for path in &auto1 {
             if picked.len() >= 3 {
                 break;
             }
@@ -172,65 +191,6 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             return delta <= probe.max_detour_ms;
         }
         true
-    }
-
-    async fn measure_shortlist_paths(
-        &self,
-        exit_id: &str,
-        state: &mut ExitGuardState,
-        probe: &ProbeSettings,
-        shortlist: &[CompiledPath],
-        active: &CompiledPath,
-        now: u64,
-    ) {
-        let max_bytes = usize::try_from(probe.max_download_kb)
-            .unwrap_or(1024)
-            .saturating_mul(1024);
-        for path in shortlist {
-            let can_spend = self.budget.lock().await.can_spend(
-                exit_id,
-                now,
-                probe.per_exit_daily_budget_mb,
-                probe.global_daily_budget_mb,
-            );
-            if !can_spend {
-                break;
-            }
-            match self
-                .gateway
-                .measure_throughput(
-                    &path.obj_name,
-                    &probe.throughput_probe_url,
-                    probe.probe_duration_ms,
-                    max_bytes,
-                )
-                .await
-            {
-                Ok(sample) => {
-                    self.budget
-                        .lock()
-                        .await
-                        .record_spend(exit_id, now, sample.bytes_transferred);
-                    state
-                        .ranker
-                        .histories
-                        .entry(path.path_id.clone())
-                        .or_default()
-                        .record(true, sample.throughput_kbps);
-                    if path.path_id == active.path_id {
-                        state.telemetry.last_throughput_kbps = Some(sample.throughput_kbps);
-                    }
-                }
-                Err(_) => {
-                    state
-                        .ranker
-                        .histories
-                        .entry(path.path_id.clone())
-                        .or_default()
-                        .record(false, 0);
-                }
-            }
-        }
     }
 
     async fn evaluate_and_switch(

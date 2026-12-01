@@ -17,6 +17,8 @@ import {
   promoteManualRoute,
   removeManualRoute,
   removeRelaySourceFromExit,
+  toggleNodeExcludedInCapsule,
+  updateRelaySourceExclude,
 } from '@/features/chain-workbench/mutations'
 
 const NODE_EXIT: NodeRef = {
@@ -65,6 +67,12 @@ describe('chain-workbench swimlane layout & DAG rules', () => {
     const nodesUnified = computeSwimlaneLayout([exit], exit.id, 'unified')
     expect(
       nodesUnified.find((n) => n.id === LOCAL_DIRECT_NODE_ID)?.position,
+    ).toEqual({
+      x: SWIMLANE_COL_X.local,
+      y: 24,
+    })
+    expect(
+      nodesUnified.find((n) => n.id === relayCanvasNodeId(1, t1Item))?.position,
     ).toEqual({
       x: SWIMLANE_COL_X.tier1,
       y: 24,
@@ -177,5 +185,34 @@ describe('chain-workbench swimlane layout & DAG rules', () => {
       `node:${NODE_T1.sourceId}:${NODE_T1.fingerprint}`,
     )
     expect(exit.manualRoute.primary).toBeNull()
+  })
+
+  it('defaults directToExit to candidate and supports fp exclusion updates', () => {
+    let exit = makeBaseExit()
+    expect(exit.directToExit).toBe('candidate')
+
+    const subItem: RelaySourceItem = {
+      kind: 'subscription',
+      source_id: 'sub_hk',
+      label: 'HK-Sub',
+      exclude: [],
+    }
+    exit = addRelaySourceToExit(exit, 1, subItem)
+    exit = toggleNodeExcludedInCapsule(
+      exit,
+      1,
+      'sub:sub_hk',
+      NODE_T1.fingerprint,
+    )
+    expect(exit.relayPool.tier1Sources[0]).toMatchObject({
+      kind: 'subscription',
+      exclude: [`fp:${NODE_T1.fingerprint}`],
+    })
+
+    exit = updateRelaySourceExclude(exit, 1, 'sub:sub_hk', [])
+    expect(exit.relayPool.tier1Sources[0]).toMatchObject({
+      kind: 'subscription',
+      exclude: [],
+    })
   })
 })

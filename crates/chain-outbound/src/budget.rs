@@ -1,6 +1,7 @@
 use crate::dag::CompiledPath;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::guard::{Clock, ExitGuardEngine, MihomoGateway};
+use crate::history::TimeSlot;
 use crate::model::ProbeSettings;
 use crate::scan_types::BudgetStatusView;
 use crate::supervisor::ExitGuardState;
@@ -60,6 +61,8 @@ pub(crate) struct ExitRankerState {
     pub next_rank_ts: u64,
     pub next_keepwarm_ts: u64,
     pub cooldown_until_ts: u64,
+    pub last_time_slot: Option<TimeSlot>,
+    pub bottleneck_detected: bool,
 }
 
 pub(crate) fn qualifies_challenger(
@@ -145,13 +148,10 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
 
     pub async fn refresh_dynamic_active_set(&self) -> BTreeSet<String> {
         let mut combined = self.static_active_exit_ids.read().await.clone();
-        let groups = self.primary_select_groups.read().await.clone();
-        for group in &groups {
-            if let Ok(Some(selected)) = self.gateway.get_group_selected(group).await
-                && let Some(exit_id) = parse_selector_exit_id(&selected)
-            {
-                combined.insert(exit_id);
-            }
+        if let Ok(Some(selected)) = self.gateway.get_group_selected("GLOBAL").await
+            && let Some(exit_id) = parse_selector_exit_id(&selected)
+        {
+            combined.insert(exit_id);
         }
 
         *self.active_exit_ids.write().await = combined.clone();
@@ -207,6 +207,82 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .take(4)
         {
             let _ = self.gateway.delay_proxy(&path.obj_name, target_url, 5_000).await;
+        }
+    }
+
+    pub(crate) async fn measure_shortlist_paths(
+        &self,
+        exit_id: &str,
+        state: &mut ExitGuardState,
+        probe: &ProbeSettings,
+        shortlist: &[CompiledPath],
+        active: &CompiledPath,
+        now: u64,
+    ) {
+        let max_bytes = usize::try_from(probe.max_download_kb)
+            .unwrap_or(1024)
+            .saturating_mul(1024);
+        for path in shortlist {
+            let can_spend = self.budget.lock().await.can_spend(
+                exit_id,
+                now,
+                probe.per_exit_daily_budget_mb,
+                probe.global_daily_budget_mb,
+            );
+            if !can_spend {
+                break;
+            }
+            let (ok, tp_kbps, ttfb_ms, obs_ip) = match self
+                .gateway
+                .measure_throughput(
+                    &path.obj_name,
+                    &probe.throughput_probe_url,
+                    probe.probe_duration_ms,
+                    max_bytes,
+                )
+                .await
+            {
+                Ok(sample) => {
+                    self.budget
+                        .lock()
+                        .await
+                        .record_spend(exit_id, now, sample.bytes_transferred);
+                    state
+                        .ranker
+                        .histories
+                        .entry(path.path_id.clone())
+                        .or_default()
+                        .record(true, sample.throughput_kbps);
+                    if path.path_id == active.path_id {
+                        state.telemetry.last_throughput_kbps = Some(sample.throughput_kbps);
+                    }
+                    (
+                        true,
+                        sample.throughput_kbps,
+                        sample.ttfb_ms,
+                        state.telemetry.observed_exit_ip.clone(),
+                    )
+                }
+                Err(_) => {
+                    state
+                        .ranker
+                        .histories
+                        .entry(path.path_id.clone())
+                        .or_default()
+                        .record(false, 0);
+                    (false, 0, 0, None)
+                }
+            };
+            self.record_l3_sample(
+                &state.info.exit_fingerprint,
+                &path.path_id,
+                ok,
+                tp_kbps,
+                ttfb_ms,
+                obs_ip.as_deref(),
+                now,
+            )
+            .await;
         }
     }
 }

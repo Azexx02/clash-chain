@@ -41,7 +41,7 @@ export function createDefaultChainExit(
     id,
     displayName: `${node.displayName} 固定出口`,
     exitNode: node,
-    directToExit: 'off',
+    directToExit: 'candidate',
     paused: false,
     relayPool: {
       tierMode: 'unified',
@@ -272,4 +272,56 @@ export function removeManualRoute(
     }
   }
   return exit
+}
+
+export function updateRelaySourceExclude(
+  exit: ChainExit,
+  tier: 1 | 2,
+  sourceKey: string,
+  nextExclude: string[],
+): ChainExit {
+  const patchList = (list: RelaySourceItem[]) =>
+    list.map((item) => {
+      if (relaySourceKey(item) !== sourceKey || item.kind === 'node') {
+        return item
+      }
+      return { ...item, exclude: nextExclude }
+    })
+
+  if (tier === 2) {
+    return {
+      ...exit,
+      relayPool: {
+        ...exit.relayPool,
+        tier2Sources: patchList(exit.relayPool.tier2Sources),
+      },
+    }
+  }
+  return {
+    ...exit,
+    relayPool: {
+      ...exit.relayPool,
+      tier1Sources: patchList(exit.relayPool.tier1Sources),
+    },
+  }
+}
+
+export function toggleNodeExcludedInCapsule(
+  exit: ChainExit,
+  tier: 1 | 2,
+  sourceKey: string,
+  fingerprint: string,
+): ChainExit {
+  const list =
+    tier === 2 ? exit.relayPool.tier2Sources : exit.relayPool.tier1Sources
+  const target = list.find((item) => relaySourceKey(item) === sourceKey)
+  if (!target || target.kind === 'node') {
+    return exit
+  }
+  const token = `fp:${fingerprint}`
+  const exists = target.exclude.includes(token)
+  const nextExclude = exists
+    ? target.exclude.filter((p) => p !== token)
+    : [...target.exclude, token]
+  return updateRelaySourceExclude(exit, tier, sourceKey, nextExclude)
 }

@@ -2,8 +2,8 @@ use super::{CmdResult, StringifyErr as _, coded_error};
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
 use chain_outbound::{
-    ChainExitConfig, ClaimMatch, ClientRoutingConfig, ExitIpCheckResult, Layer2Engine, ManualScanReport,
-    OutboundTarget, PrimaryGroupView, ProbeSettings, RoutingMode,
+    ChainExitConfig, ClaimMatch, ClientRoutingConfig, ExitIpCheckResult, ManualScanReport, NodeRef, OutboundTarget,
+    ProbeSettings, RoutingMode,
 };
 use std::collections::HashMap;
 use tauri_plugin_mihomo::models::Connection;
@@ -135,20 +135,29 @@ pub async fn apply_chain_exit_path(exit_id: String, path_obj: String) -> CmdResu
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_primary_subscription_groups() -> CmdResult<Vec<PrimaryGroupView>> {
+pub async fn import_local_profile_file() -> CmdResult<bool> {
     ChainRuntimeService::global()
-        .primary_groups()
+        .import_local_profile_file()
         .await
-        .map_err(|e| coded_error("CHAIN_PRIMARY_GROUPS_FAILED", format!("{e:#}")))
+        .map_err(|e| coded_error("PROFILE_IMPORT_FILE_FAILED", format!("{e:#}")))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn select_primary_group_proxy(group_name: String, proxy_name: String) -> CmdResult<()> {
+pub async fn get_node_delays() -> CmdResult<HashMap<String, u32>> {
     ChainRuntimeService::global()
-        .select_primary_group_node(&group_name, &proxy_name)
+        .get_node_delays()
         .await
-        .map_err(|e| coded_error("CHAIN_PRIMARY_SELECT_FAILED", format!("{e:#}")))
+        .map_err(|e| coded_error("CHAIN_NODE_DELAYS_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_node_delays(nodes: Vec<NodeRef>) -> CmdResult<HashMap<String, Option<u32>>> {
+    ChainRuntimeService::global()
+        .probe_node_delays(nodes)
+        .await
+        .map_err(|e| coded_error("CHAIN_NODE_PROBE_FAILED", format!("{e:#}")))
 }
 
 #[tauri::command]
@@ -245,12 +254,6 @@ fn classify_matched_layer(conn: &Connection, snapshot: &ChainSnapshotView) -> St
         });
     if hit_claim {
         return "layer1_claim".to_owned();
-    }
-    if matches!(
-        snapshot.workspace.routing.layer2_engine,
-        Layer2Engine::PrimarySubscription { .. }
-    ) {
-        return "layer2_primary".to_owned();
     }
     "layer2_builtin".to_owned()
 }

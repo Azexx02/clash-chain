@@ -1,6 +1,7 @@
 #[cfg(test)]
 use super::claim_core_readiness_generation;
 use super::{CoreManager, PROFILE_SELECTIONS_PENDING_COMMIT, RunningMode};
+use crate::core::core_launcher::{self, CoreProcessEvent};
 use crate::utils::retry::{RetryError, RetryPolicy, retry};
 use crate::{
     AsyncHandler,
@@ -15,11 +16,10 @@ use log::Level;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use tauri_plugin_mihomo::MihomoExt as _;
-use tauri_plugin_shell::ShellExt as _;
 
 pub(super) fn explain_core_occupancy(error: anyhow::Error) -> anyhow::Error {
     let detail = error.to_string();
-    if detail.starts_with("process verge-mihomo") && detail.ends_with("; refusing a second core") {
+    if detail.starts_with("process chain-mihomo") && detail.ends_with("; refusing a second core") {
         error.context(clash_verge_i18n::t!("core.alreadyRunning").into_owned())
     } else {
         error
@@ -181,38 +181,43 @@ impl CoreManager {
         };
         #[cfg(not(target_os = "windows"))]
         let config_file = Config::generate_file().await?;
-        let app_handle = handle::Handle::app_handle();
         let clash_core = Config::verge().await.latest_arc().get_valid_clash_core();
         let config_dir = dirs::app_home_dir()?;
         #[cfg(unix)]
         discard_unwritable_core_cache(&config_dir);
 
-        #[cfg(unix)]
-        let previous_mask = unsafe { tauri_plugin_clash_verge_sysinfo::libc::umask(0o077) };
-        let command = app_handle
-            .shell()
-            .sidecar(clash_core.as_str())
-            .map_err(|error| anyhow::anyhow!("failed to build sidecar command for core {clash_core:?}: {error:#}"))?;
-        let command = command.args([
+        let core_path = core_launcher::resolve_core_binary(clash_core.as_str(), true)?;
+        let ipc_flag = if cfg!(windows) {
+            "-ext-ctl-pipe"
+        } else {
+            "-ext-ctl-unix"
+        };
+        let args = [
             "-d",
             dirs::path_to_str(&config_dir)?,
             "-f",
             dirs::path_to_str(&config_file)?,
-            if cfg!(windows) {
-                "-ext-ctl-pipe"
-            } else {
-                "-ext-ctl-unix"
-            },
+            ipc_flag,
             dirs::path_to_str(&sidecar_ipc)?,
-        ]);
+        ];
         #[cfg(windows)]
-        let command = command.env(
-            "LISTEN_NAMEDPIPE_SDDL",
-            crate::core::owner_identity::current_user_pipe_sddl()?,
-        );
-        let (mut rx, child) = command.spawn().map_err(|error| {
+        let pipe_sddl = crate::core::owner_identity::current_user_pipe_sddl()?;
+        #[cfg(windows)]
+        let envs = [("LISTEN_NAMEDPIPE_SDDL", pipe_sddl.as_str())];
+        #[cfg(not(windows))]
+        let envs: [(&str, &str); 0] = [];
+
+        #[cfg(unix)]
+        let previous_mask = unsafe { tauri_plugin_clash_verge_sysinfo::libc::umask(0o077) };
+        let spawn_result = core_launcher::spawn_standalone_core(&core_path, &args, &envs);
+        #[cfg(unix)]
+        unsafe {
+            tauri_plugin_clash_verge_sysinfo::libc::umask(previous_mask)
+        };
+        let (mut rx, child) = spawn_result.map_err(|error| {
             anyhow::anyhow!(
-                "failed to start sidecar core {clash_core:?} with config {} and data directory {}: {error:#}",
+                "failed to start sidecar core {clash_core:?} ({}) with config {} and data directory {}: {error:#}",
+                core_path.display(),
                 config_file.display(),
                 config_dir.display()
             )
@@ -224,50 +229,31 @@ impl CoreManager {
             match create_and_assign_sidecar_job(child.pid()) {
                 Ok(job) => job,
                 Err(job_error) => {
-                    let pid = child.pid();
-
-                    let error = match child.kill() {
-                        Ok(()) => job_error,
-                        Err(kill_error) => anyhow::anyhow!(
-                            "failed to configure Job Object for sidecar PID {pid}: \
-                            {job_error:#}; failed to terminate child: {kill_error:#}"
-                        ),
-                    };
-
-                    logging!(error, Type::Core, "Failed to start sidecar: {error:#}");
-                    return Err(error);
+                    child.kill();
+                    logging!(error, Type::Core, "Failed to start sidecar: {job_error:#}");
+                    return Err(job_error);
                 }
             }
-        };
-
-        #[cfg(unix)]
-        unsafe {
-            tauri_plugin_clash_verge_sysinfo::libc::umask(previous_mask)
         };
 
         let pid = child.pid();
         tracing::Span::current().record("pid", pid);
 
-        // The sidecar has to be drained from the moment it starts. tauri-plugin-shell buffers a
-        // single event, so an unread channel stalls its reader threads and the core blocks on a
-        // full stdout pipe before it ever creates the API socket.
         let core_readiness_generation = self.mark_core_ready();
         AsyncHandler::spawn(move || async move {
             while let Some(event) = rx.recv().await {
                 match event {
-                    tauri_plugin_shell::process::CommandEvent::Stdout(line)
-                    | tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
-                        let message = String::from_utf8_lossy_owned(line);
+                    CoreProcessEvent::Stdout(message) | CoreProcessEvent::Stderr(message) => {
                         Logger::global().writer_sidecar_log(Level::Error, &message);
                         CLASH_LOGGER.append_log(message);
                     }
-                    tauri_plugin_shell::process::CommandEvent::Terminated(term) => {
+                    CoreProcessEvent::Terminated { code, signal } => {
                         let _ = terminated.send(());
                         let manager = Self::global();
                         let _ = manager.invalidate_core_readiness_if(core_readiness_generation);
-                        let message = if let Some(code) = term.code {
+                        let message = if let Some(code) = code {
                             format!("Process terminated with code: {}", code)
-                        } else if let Some(signal) = term.signal {
+                        } else if let Some(signal) = signal {
                             format!("Process terminated by signal: {}", signal)
                         } else {
                             String::from("Process terminated")
@@ -277,7 +263,6 @@ impl CoreManager {
                         manager.clear_terminated_sidecar(pid).await;
                         break;
                     }
-                    _ => {}
                 }
             }
         });
@@ -294,12 +279,8 @@ impl CoreManager {
         if let Err(readiness_error) = readiness {
             proxy_control::stop_guard().await;
             self.core_stopped();
-            return match child.kill() {
-                Ok(()) => Err(readiness_error),
-                Err(kill_error) => Err(anyhow::anyhow!(
-                    "{readiness_error:#}; failed to terminate unready sidecar PID {pid}: {kill_error:#}"
-                )),
-            };
+            child.kill();
+            return Err(readiness_error);
         }
 
         #[cfg(target_os = "windows")]
@@ -315,19 +296,14 @@ impl CoreManager {
     /// system proxy.
     pub(super) async fn stop_core_by_sidecar_unprepared(&self) -> Result<()> {
         if let Some(child) = self.take_child_sidecar() {
-            let pid = child.pid();
-
             #[cfg(target_os = "windows")]
             {
                 // Setting the job handle to None clears the stored handle and
                 // closes the previous Windows job handle in `set_job_handle`.
                 self.set_job_handle(None);
-                let _ = pid;
             }
 
-            if let Err(error) = child.kill() {
-                logging!(warn, Type::Core, "failed to terminate sidecar PID {pid}: {error:#}");
-            }
+            child.kill();
         }
         let result = self.wait_for_sidecar_exit().await;
         self.core_stopped();
@@ -524,8 +500,8 @@ mod readiness_tests {
     #[test]
     fn core_occupancy_explanation_preserves_the_original_error() {
         for detail in [
-            "process verge-mihomo remains after IPC failure; refusing a second core",
-            "process verge-mihomo-alpha.exe (PID 123) is still running; refusing a second core",
+            "process chain-mihomo remains after IPC failure; refusing a second core",
+            "process chain-mihomo-alpha.exe (PID 123) is still running; refusing a second core",
         ] {
             let error = super::explain_core_occupancy(anyhow::anyhow!(detail));
             assert_eq!(error.to_string(), clash_verge_i18n::t!("core.alreadyRunning"));

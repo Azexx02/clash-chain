@@ -1,4 +1,4 @@
-import { Lock, Pause, Play, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
+import { Lock, Pause, Play } from 'lucide-react'
 import { useState } from 'react'
 
 import type {
@@ -20,11 +20,12 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { ExitScanDialog } from '@/features/chain-workbench/ExitScanDialog'
-import { formatBytes } from '@/lib/utils'
+import { ExitTelemetrySection } from '@/features/chain-workbench/ExitTelemetrySection'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
 
 interface ExitInspectorProps {
+  width: number
   exit: ChainExit | null
   saving: boolean
   onSaveExit: (next: ChainExit) => Promise<boolean>
@@ -154,9 +155,11 @@ function ExitInspectorForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="off">禁用自动直连 (推荐)</SelectItem>
+              <SelectItem value="candidate">
+                参与最优 RTT 竞争（默认）
+              </SelectItem>
               <SelectItem value="fallback_only">仅作末位兜底直连</SelectItem>
-              <SelectItem value="candidate">参与最优 RTT 竞争</SelectItem>
+              <SelectItem value="off">禁用自动直连</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -207,103 +210,39 @@ function ExitInspectorForm({
 
       <Separator />
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <span className="font-medium text-foreground">
-            路径与出口 IP 状态
-          </span>
-          {hasManual && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={saving}
-              onClick={() => {
-                void onSaveExit({
-                  ...exit,
-                  manualRoute: {
-                    ...exit.manualRoute,
-                    primary: null,
-                    backups: [],
-                  },
-                })
-              }}
-            >
-              清空手动恢复自动
-            </Button>
-          )}
-        </div>
+      <ExitTelemetrySection
+        saving={saving}
+        hasManual={hasManual}
+        telemetry={telemetry}
+        perExitUsedBytes={exitUsedBytes}
+        perExitLimitBytes={budget?.perExitLimitBytes ?? 50 * 1024 * 1024}
+        ipCheck={ipCheck}
+        checkingIp={checkingIp}
+        onResetManual={() => {
+          void onSaveExit({
+            ...exit,
+            manualRoute: {
+              ...exit.manualRoute,
+              primary: null,
+              backups: [],
+            },
+          })
+        }}
+        onCheckIp={() => {
+          void handleCheckIp()
+        }}
+        onDeleteExit={() => {
+          void onDeleteExit(exit.id)
+        }}
+      />
 
-        <div className="rounded-md border border-border bg-muted/40 p-2.5 text-[11px]">
-          <div className="flex justify-between gap-2">
-            <span className="text-muted-foreground">基线 / 观测 IP</span>
-            <span className="font-mono text-foreground">
-              {telemetry?.baselineExitIp ?? '未固定'} /{' '}
-              {telemetry?.observedExitIp ?? '—'}
-            </span>
-          </div>
-          <div className="mt-1 flex justify-between gap-2">
-            <span className="text-muted-foreground">吞吐 / 今日探测预算</span>
-            <span className="font-mono text-foreground">
-              {telemetry?.lastThroughputKbps != null
-                ? `${(telemetry.lastThroughputKbps / 1024).toFixed(1)} Mbps`
-                : '—'}{' '}
-              · {formatBytes(exitUsedBytes)} /{' '}
-              {formatBytes(budget?.perExitLimitBytes ?? 50 * 1024 * 1024)}
-            </span>
-          </div>
-          {telemetry && telemetry.shortlist.length > 0 && (
-            <p className="mt-1 truncate text-muted-foreground">
-              短名单 ({telemetry.shortlist.length}):{' '}
-              {telemetry.shortlist.join(', ')}
-            </p>
-          )}
-          {telemetry?.message && (
-            <p className="mt-1 flex items-center gap-1 text-warning-foreground dark:text-warning">
-              <ShieldAlert className="h-3 w-3 shrink-0" />
-              <span>{telemetry.message}</span>
-            </p>
-          )}
-          {ipCheck && (
-            <p className="mt-1 font-mono text-primary">
-              实测 IP: {ipCheck.observedIp || '失败'} ·{' '}
-              {!ipCheck.matchesBaseline ? '发生漂移！' : '一致性校验通过'}
-            </p>
-          )}
-        </div>
-
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            disabled={checkingIp}
-            onClick={() => {
-              void handleCheckIp()
-            }}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>{checkingIp ? '检测中…' : '立即验出出口 IP'}</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={saving}
-            onClick={() => {
-              void onDeleteExit(exit.id)
-            }}
-            title="删除此固定出口"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-
-        <ExitScanDialog exit={exit} />
-      </div>
+      <ExitScanDialog exit={exit} />
     </div>
   )
 }
 
 export function ExitInspector({
+  width,
   exit,
   saving,
   onSaveExit,
@@ -312,7 +251,10 @@ export function ExitInspector({
   onDeleteExit,
 }: ExitInspectorProps) {
   return (
-    <aside className="flex h-full w-76 shrink-0 flex-col border-l border-border bg-card">
+    <aside
+      style={{ width }}
+      className="flex h-full shrink-0 flex-col border-l border-border bg-card"
+    >
       <ScrollArea className="min-h-0 flex-1">
         {exit ? (
           <ExitInspectorForm

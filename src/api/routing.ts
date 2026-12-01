@@ -23,6 +23,10 @@ export function importProfileFromUrl(url: string): Promise<null> {
   return invokeSafe(() => commands.importProfile(url, null))
 }
 
+export function importLocalProfileFile(): Promise<boolean> {
+  return invokeSafe(() => commands.importLocalProfileFile())
+}
+
 export function createLocalProfile(
   name: string,
   yamlContent: string,

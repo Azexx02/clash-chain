@@ -60,40 +60,37 @@ pub fn build_mode_2a_rules(
     default_outbound_target: &str,
     alerts: &mut Vec<CompileAlert>,
 ) -> Vec<String> {
-    let mut rules = build_rule_preamble(workspace, pool, healthy_exits, default_outbound_target, None, alerts);
+    let mut rules = build_rule_preamble(workspace, pool, healthy_exits, default_outbound_target, alerts);
 
-    if let Layer2Engine::Builtin {
+    let Layer2Engine::Builtin {
         cn_direct,
         custom_direct,
         custom_reject,
-    } = &workspace.routing.layer2_engine
-    {
-        for raw in custom_reject {
-            if let Some(rule) = normalize_rule_line(raw, "REJECT") {
-                rules.push(rule);
-            }
+    } = &workspace.routing.layer2_engine;
+    for raw in custom_reject {
+        if let Some(rule) = normalize_rule_line(raw, "REJECT") {
+            rules.push(rule);
         }
-        for raw in custom_direct {
-            if let Some(rule) = normalize_rule_line(raw, "DIRECT") {
-                rules.push(rule);
-            }
+    }
+    for raw in custom_direct {
+        if let Some(rule) = normalize_rule_line(raw, "DIRECT") {
+            rules.push(rule);
         }
-        if *cn_direct {
-            rules.push("GEOSITE,cn,DIRECT".to_owned());
-            rules.push("GEOIP,CN,DIRECT".to_owned());
-        }
+    }
+    if *cn_direct {
+        rules.push("GEOSITE,cn,DIRECT".to_owned());
+        rules.push("GEOIP,CN,DIRECT".to_owned());
     }
 
     rules.push(format!("MATCH,{RESERVED_OBJECT_PREFIX}default_outbound"));
     rules
 }
 
-pub(crate) fn build_rule_preamble(
+fn build_rule_preamble(
     workspace: &ChainWorkspaceConfig,
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
-    primary_source_id: Option<&str>,
     alerts: &mut Vec<CompileAlert>,
 ) -> Vec<String> {
     let mut rules = Vec::new();
@@ -103,14 +100,7 @@ pub(crate) fn build_rule_preamble(
     }
 
     for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
-        let target = resolve_claim_target(
-            claim,
-            pool,
-            healthy_exits,
-            default_outbound_target,
-            primary_source_id,
-            alerts,
-        );
+        let target = resolve_claim_target(claim, pool, healthy_exits, default_outbound_target, alerts);
         for rule_prefix in expand_claim_match(&claim.match_rule) {
             rules.push(format!("{rule_prefix},{target}"));
         }
@@ -148,7 +138,6 @@ pub fn describe_outbound_label(target: &OutboundTarget, exit_names: &HashMap<Str
             .get(exit_id)
             .map_or_else(|| format!("🔒 {exit_id}"), |name| format!("🔒 {name}")),
         OutboundTarget::RegularNode { node } => node.display_name.clone(),
-        OutboundTarget::PrimaryGroup { group_name } => group_name.clone(),
         OutboundTarget::Direct => "DIRECT".to_owned(),
     }
 }
@@ -158,7 +147,6 @@ fn resolve_claim_target(
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
-    primary_source_id: Option<&str>,
     alerts: &mut Vec<CompileAlert>,
 ) -> String {
     match &claim.target {
@@ -179,7 +167,7 @@ fn resolve_claim_target(
         }
         ClaimTarget::RegularNode { node } => {
             if let Some(physical) = pool.find_node(node) {
-                return physical.effective_proxy_name(primary_source_id);
+                return physical.effective_proxy_name().to_owned();
             }
             apply_claim_fail_policy(
                 claim,

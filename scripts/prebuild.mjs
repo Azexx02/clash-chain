@@ -64,6 +64,7 @@ const SIDECAR_HOST = target
       .match(/(?<=host: ).+(?=\s*)/g)[0]
 
 const RESOURCES_DIR = path.join(cwd, 'src-tauri', 'resources')
+const CORES_DIR = path.join(RESOURCES_DIR, 'cores')
 const SIDECAR_DIR = path.join(cwd, 'src-tauri', 'sidecar')
 // Linux service binaries are bundled as externalBin sidecars (see tauri.linux.conf.json)
 const SERVICE_DIR = platform === 'linux' ? SIDECAR_DIR : RESOURCES_DIR
@@ -286,8 +287,8 @@ function mihomoAlpha() {
   const isWin = platform === 'win32'
   const urlExt = isWin ? 'zip' : 'gz'
   return {
-    name: 'verge-mihomo-alpha',
-    targetFile: `verge-mihomo-alpha-${SIDECAR_HOST}${isWin ? '.exe' : ''}`,
+    name: 'chain-mihomo-alpha',
+    targetFile: `chain-mihomo-alpha${isWin ? '.exe' : ''}`,
     exeFile: `${name}${isWin ? '.exe' : ''}`,
     zipFile: `${name}-${META_ALPHA_VERSION}.${urlExt}`,
     downloadURL: `${META_ALPHA_URL_PREFIX}/${name}-${META_ALPHA_VERSION}.${urlExt}`,
@@ -299,8 +300,8 @@ function mihomo() {
   const isWin = platform === 'win32'
   const urlExt = isWin ? 'zip' : 'gz'
   return {
-    name: 'verge-mihomo',
-    targetFile: `verge-mihomo-${SIDECAR_HOST}${isWin ? '.exe' : ''}`,
+    name: 'chain-mihomo',
+    targetFile: `chain-mihomo${isWin ? '.exe' : ''}`,
     exeFile: `${name}${isWin ? '.exe' : ''}`,
     zipFile: `${name}-${META_VERSION}.${urlExt}`,
     downloadURL: `${META_URL_PREFIX}/${META_VERSION}/${name}-${META_VERSION}.${urlExt}`,
@@ -355,8 +356,8 @@ async function downloadFile(url, outPath) {
 
 async function resolveSidecar(binInfo) {
   const { name, targetFile, zipFile, exeFile, downloadURL } = binInfo
-  const sidecarPath = path.join(SIDECAR_DIR, targetFile)
-  await fsp.mkdir(SIDECAR_DIR, { recursive: true })
+  const sidecarPath = path.join(CORES_DIR, targetFile)
+  await fsp.mkdir(CORES_DIR, { recursive: true })
 
   if (!FORCE && fs.existsSync(sidecarPath)) {
     log_success(`"${name}" already exists, skipping download`)
@@ -522,9 +523,9 @@ const resolvePlugin = async () => {
 // Service executable permissions
 const resolveServicePermission = async () => {
   const serviceExecutables = [
-    'clash-verge-service*',
-    'clash-verge-service-install*',
-    'clash-verge-service-uninstall*',
+    'clash-chain-service*',
+    'clash-chain-service-install*',
+    'clash-chain-service-uninstall*',
   ]
   const hashCache = await loadHashCache()
   let hasChanges = false
@@ -557,9 +558,9 @@ const resolveServicePermission = async () => {
 
 // Other resources
 const SERVICE_BINARIES = [
-  'clash-verge-service',
-  'clash-verge-service-install',
-  'clash-verge-service-uninstall',
+  'clash-chain-service',
+  'clash-chain-service-install',
+  'clash-chain-service-uninstall',
 ]
 
 function serviceFileInfo(name) {
@@ -690,12 +691,12 @@ const CORE_HASHES_NSH = path.join(
 async function resolveCoreHashes() {
   const lines = []
   for (const [define, name] of [
-    ['MIHOMO_SHA256', 'verge-mihomo'],
-    ['MIHOMO_ALPHA_SHA256', 'verge-mihomo-alpha'],
+    ['MIHOMO_SHA256', 'chain-mihomo'],
+    ['MIHOMO_ALPHA_SHA256', 'chain-mihomo-alpha'],
   ]) {
-    const sidecar = path.join(SIDECAR_DIR, `${name}-${SIDECAR_HOST}.exe`)
+    const coreBin = path.join(CORES_DIR, `${name}.exe`)
     const digest = createHash('sha256')
-      .update(await fsp.readFile(sidecar))
+      .update(await fsp.readFile(coreBin))
       .digest('hex')
     lines.push(`!define ${define} "${digest}"`)
   }
@@ -742,13 +743,13 @@ const resolveUnSetDnsScript = () =>
 
 const tasks = [
   {
-    name: 'verge-mihomo-alpha',
+    name: 'chain-mihomo-alpha',
     func: () =>
       getLatestAlphaVersion().then(() => resolveSidecar(mihomoAlpha())),
     retry: 5,
   },
   {
-    name: 'verge-mihomo',
+    name: 'chain-mihomo',
     func: () => getLatestReleaseVersion().then(() => resolveSidecar(mihomo())),
     retry: 5,
   },

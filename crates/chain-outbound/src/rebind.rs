@@ -1,6 +1,69 @@
 use crate::asset::AssetPool;
-use crate::model::{ChainWorkspaceConfig, ClaimTarget, ManualPathSpec, NodeRef, OutboundTarget, RelaySourceItem};
+use crate::error::ChainError;
+use crate::model::{
+    ChainWorkspaceConfig, ClaimTarget, Layer2Engine, ManualPathSpec, NodeRef, OutboundTarget, RelaySourceItem,
+};
 use crate::telemetry::{AlertSeverity, CompileAlert};
+use serde_yaml_ng::Value;
+
+/// Parses persisted workspace YAML, seamlessly migrating legacy Mode 2B settings to Mode 2A.
+pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceConfig, bool), ChainError> {
+    let mut doc: Value = serde_yaml_ng::from_str(raw).map_err(|source| ChainError::YamlBoundary {
+        context: "parsing chain_outbound.yaml".to_owned(),
+        source,
+    })?;
+    let mut migrated = false;
+
+    if let Some(routing) = doc.get_mut("routing").and_then(Value::as_mapping_mut) {
+        let is_legacy_engine = routing
+            .get("layer2Engine")
+            .and_then(Value::as_mapping)
+            .and_then(|m| m.get("type"))
+            .and_then(Value::as_str)
+            == Some("primarySubscription");
+        if is_legacy_engine {
+            let builtin =
+                serde_yaml_ng::to_value(Layer2Engine::default()).map_err(|source| ChainError::YamlBoundary {
+                    context: "migrating legacy layer2Engine".to_owned(),
+                    source,
+                })?;
+            routing.insert(Value::from("layer2Engine"), builtin);
+            migrated = true;
+        }
+
+        for field in ["defaultOutbound", "globalOutbound"] {
+            let is_legacy_target = routing
+                .get(field)
+                .and_then(Value::as_mapping)
+                .and_then(|m| m.get("kind"))
+                .and_then(Value::as_str)
+                == Some("primaryGroup");
+            if is_legacy_target {
+                let direct =
+                    serde_yaml_ng::to_value(OutboundTarget::Direct).map_err(|source| ChainError::YamlBoundary {
+                        context: format!("migrating legacy {field}"),
+                        source,
+                    })?;
+                routing.insert(Value::from(field), direct);
+                migrated = true;
+            }
+        }
+    }
+
+    let workspace: ChainWorkspaceConfig = if migrated {
+        serde_yaml_ng::from_value(doc).map_err(|source| ChainError::YamlBoundary {
+            context: "deserializing migrated chain_outbound.yaml".to_owned(),
+            source,
+        })?
+    } else {
+        serde_yaml_ng::from_str(raw).map_err(|source| ChainError::YamlBoundary {
+            context: "deserializing chain_outbound.yaml".to_owned(),
+            source,
+        })?
+    };
+
+    Ok((workspace, migrated))
+}
 
 /// Rebinds persisted node references by `(source_id, fingerprint)` so node renames keep routes intact.
 pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) -> Vec<CompileAlert> {

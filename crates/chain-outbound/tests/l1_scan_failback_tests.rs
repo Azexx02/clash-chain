@@ -3,33 +3,26 @@
 use async_trait::async_trait;
 use chain_outbound::guard::{Clock, ExitGuardEngine, MihomoGateway};
 use chain_outbound::model::{
-    ChainExitConfig, ChainWorkspaceConfig, ClaimMatch, ClaimTarget, ClientRoutingConfig, DirectToExitPolicy,
-    FailPolicy, Layer1Claim, Layer2Engine, ManualPathSpec, ManualRouteConfig, OutboundTarget, ProbeSettings,
-    RelayPoolConfig, RelaySourceItem, RelayTierMode, RoutingMode,
+    ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, DirectToExitPolicy, Layer2Engine, ManualPathSpec,
+    ManualRouteConfig, OutboundTarget, ProbeSettings, RelayPoolConfig, RelaySourceItem, RelayTierMode,
 };
 use chain_outbound::telemetry::ExitRuntimeState;
-use chain_outbound::{AssetPool, ChainError, ThroughputSample, compile_workspace, run_manual_funnel_scan};
-use serde_yaml_ng::Value;
+use chain_outbound::{
+    AssetPool, ChainError, ThroughputSample, compile_workspace, parse_workspace_yaml_with_migration,
+    run_manual_funnel_scan,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-const PRIMARY_YAML: &str = r#"
+const SUB1_YAML: &str = r#"
 proxies:
   - { name: "HK-01", type: ss, server: hk1.relay.example.com, port: 8388, cipher: aes-128-gcm, password: "p1" }
   - { name: "SG-02", type: ss, server: sg2.relay.example.com, port: 8388, cipher: aes-128-gcm, password: "p2" }
 proxy-groups:
-  - { name: "Streaming", type: select, proxies: ["HK-01", "SG-02"] }
-  - { name: "AutoBest", type: url-test, include-all: true, url: "http://www.gstatic.com/generate_204", interval: 300 }
-  - { name: "FallbackRoot", type: fallback, proxies: ["AutoBest"] }
-dns:
-  enable: true
-  enhanced-mode: fake-ip
-rules:
-  - DOMAIN-SUFFIX,netflix.com,Streaming
-  - MATCH,AutoBest
+  - { name: "Streaming", type: select, proxies: ["HK-01", "SG-02", "缺失提示节点"] }
 "#;
 
 const AUX_YAML: &str = r#"
@@ -118,7 +111,7 @@ const fn tp(ttfb_ms: u32, kbps: u32) -> ThroughputSample {
 }
 
 fn load_pool() -> AssetPool {
-    AssetPool::from_raw_yaml([("p1", "Primary", PRIMARY_YAML), ("s2", "Aux", AUX_YAML)]).unwrap()
+    AssetPool::from_raw_yaml([("p1", "Sub1", SUB1_YAML), ("s2", "Aux", AUX_YAML)]).unwrap()
 }
 
 fn single_exit_ws(
@@ -148,71 +141,35 @@ fn single_exit_ws(
 }
 
 #[test]
-fn mode2b_preserves_primary_names_isolates_include_all_and_wraps_match() {
-    let pool = load_pool();
-    let primary_hk = pool.subscription("p1").unwrap().nodes[0].to_node_ref();
-    let mut workspace = single_exit_ws(
-        &pool,
-        RelayPoolConfig {
-            tier_mode: RelayTierMode::Unified,
-            tier1_sources: vec![RelaySourceItem::Node { node: primary_hk }],
-            ..RelayPoolConfig::default()
-        },
-        ManualRouteConfig::default(),
-    );
-    workspace.routing = ClientRoutingConfig {
-        mode: RoutingMode::Rule,
-        layer1_claims: vec![Layer1Claim {
-            id: "lock_stream".to_owned(),
-            name: "ForceStatic".to_owned(),
-            enabled: true,
-            match_rule: ClaimMatch::Domain("corp.internal".to_owned()),
-            target: ClaimTarget::ChainExit {
-                exit_id: "exit_us".to_owned(),
-            },
-            fail_policy: FailPolicy::FailClosed,
-        }],
-        layer2_engine: Layer2Engine::PrimarySubscription {
-            primary_source_id: "p1".to_owned(),
-        },
-        default_outbound: OutboundTarget::PrimaryGroup {
-            group_name: "Streaming".to_owned(),
-        },
-        global_outbound: OutboundTarget::ChainExit {
-            exit_id: "exit_us".to_owned(),
-        },
-    };
-    workspace.chain_exits[0].direct_to_exit = DirectToExitPolicy::FallbackOnly;
+fn legacy_mode2b_workspace_migrates_cleanly_to_mode2a() {
+    let legacy_yaml = r"
+version: 1
+routing:
+  mode: rule
+  layer1Claims: []
+  layer2Engine:
+    type: primarySubscription
+    primary_source_id: R6Bm1w3mf4rY
+  defaultOutbound:
+    kind: primaryGroup
+    group_name: Streaming
+  globalOutbound:
+    kind: primaryGroup
+    group_name: Proxy
+chainExits: []
+";
+    let (ws, migrated) = parse_workspace_yaml_with_migration(legacy_yaml).unwrap();
+    assert!(migrated);
+    assert!(matches!(
+        ws.routing.layer2_engine,
+        Layer2Engine::Builtin { cn_direct: true, .. }
+    ));
+    assert_eq!(ws.routing.default_outbound, OutboundTarget::Direct);
+    assert_eq!(ws.routing.global_outbound, OutboundTarget::Direct);
 
-    let compiled = compile_workspace(&workspace, &pool, 17899).unwrap();
-    assert_eq!(compiled.primary_select_groups, vec!["Streaming".to_owned()]);
-
-    let seq = |k| compiled.config.get(k).and_then(Value::as_sequence).unwrap();
-    let names: Vec<&str> = seq("proxies")
-        .iter()
-        .filter_map(|v| v.get("name").and_then(Value::as_str))
-        .collect();
-    // Primary HK-01 preserves exact name while Aux HK-01 gets namespaced to avoid collision.
-    assert!(names.contains(&"HK-01") && names.contains(&"s2::HK-01"));
-
-    let groups = seq("proxy-groups");
-    let group = |name| {
-        groups
-            .iter()
-            .find(|g| g.get("name").and_then(Value::as_str) == Some(name))
-            .unwrap()
-    };
-    let streaming_first = group("Streaming")["proxies"].as_sequence().unwrap()[0].as_str();
-    assert_eq!(streaming_first, Some("_co.exit_us.sel"));
-    assert_eq!(
-        group("AutoBest").get("exclude-filter").and_then(Value::as_str),
-        Some("^_co\\.")
-    );
-
-    let rules: Vec<&str> = seq("rules").iter().filter_map(Value::as_str).collect();
-    assert!(rules.contains(&"DOMAIN-SUFFIX,corp.internal,_co.exit_us.sel"));
-    assert!(rules.contains(&"DOMAIN-SUFFIX,netflix.com,Streaming"));
-    assert_eq!(rules.last().copied(), Some("MATCH,_co.default_outbound"));
+    let reserialized = serde_yaml_ng::to_string(&ws).unwrap();
+    let (_, migrated_again) = parse_workspace_yaml_with_migration(&reserialized).unwrap();
+    assert!(!migrated_again);
 }
 
 #[tokio::test]
@@ -254,9 +211,8 @@ async fn funnel_scan_prunes_detour_and_admits_bridge_bypass() {
     {
         let mut delays = gw.delays.lock().await;
         delays.insert(p_hk_only.obj_name.clone(), Ok(100));
-        // Direct SG -> Exit fails (timeout), while SG -> HK -> Exit succeeds at 220ms (bridge bypass).
         delays.insert(p_sg_only.obj_name.clone(), Err("timeout".to_owned()));
-        delays.insert(p_hk_sg.obj_name.clone(), Ok(400)); // +300ms detour over HK(100) -> pruned!
+        delays.insert(p_hk_sg.obj_name.clone(), Ok(400));
         delays.insert(p_sg_hk.obj_name.clone(), Ok(220));
     }
     gw.throughputs
@@ -327,7 +283,6 @@ async fn manual_primary_recovers_after_cooldown_and_three_healthy_checks() {
         Some(backup_obj.as_str())
     );
 
-    // Restore primary and advance past 300s path breaker + 600s failback cooldown.
     gw.delays.lock().await.insert(primary_obj.clone(), Ok(45));
     clock.0.store(2_000, Ordering::Relaxed);
 
