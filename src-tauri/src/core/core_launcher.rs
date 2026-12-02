@@ -158,7 +158,7 @@ where
 
 #[cfg(unix)]
 fn exit_signal(status: Option<&std::process::ExitStatus>) -> Option<i32> {
-    use std::os::unix::process::ExitStatusExt as _;
+    use std::os::unix::process::ExitStatusExt;
     status.and_then(ExitStatusExt::signal)
 }
 
