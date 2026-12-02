@@ -1,7 +1,8 @@
 use crate::asset::AssetPool;
 use crate::error::ChainError;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
-use crate::model::{ChainExitConfig, ManualPathSpec, NodeRef, RelayTierMode};
+use crate::graph_validate::validate_graph_edges;
+use crate::model::{ChainExitConfig, ManualPathMode, ManualPathSpec, NodeRef, RelayTierMode};
 use crate::prune::expand_sources;
 use crate::telemetry::PathOrigin;
 use sha2::{Digest as _, Sha256};
@@ -42,6 +43,7 @@ pub fn validate_exit_dag(exit: &ChainExitConfig) -> Result<(), ChainError> {
 
 pub fn validate_exit_dag_with_pool(exit: &ChainExitConfig, pool: &AssetPool) -> Result<(), ChainError> {
     validate_exit_dag(exit)?;
+    validate_graph_edges(exit, pool)?;
     if exit.relay_pool.tier_mode != RelayTierMode::Split2Tier {
         return Ok(());
     }
@@ -67,33 +69,67 @@ pub fn validate_exit_dag_with_pool(exit: &ChainExitConfig, pool: &AssetPool) -> 
     .map(|n| (n.source_id.as_str(), n.fingerprint.as_str()))
     .collect();
 
-    for spec in exit
-        .manual_route
-        .primary
-        .iter()
-        .chain(exit.manual_route.backups.iter())
-        .filter(|spec| spec.hops.len() == 2)
-    {
-        if let [h1, h2] = spec.hops.as_slice() {
-            let h1_in_t2_only = !tier1_keys.contains(&h1.identity_key()) && tier2_keys.contains(&h1.identity_key());
-            let h2_in_t1_only = !tier2_keys.contains(&h2.identity_key()) && tier1_keys.contains(&h2.identity_key());
-            if h1_in_t2_only || h2_in_t1_only {
-                return Err(ChainError::DagValidation {
-                    exit_id: exit.id.clone(),
-                    reason: "2-hop manual route in split_2tier mode must flow from Tier 1 to Tier 2".to_owned(),
-                });
+    for spec in exit.manual_route.primary.iter().chain(exit.manual_route.backups.iter()) {
+        match (spec.mode, spec.hops.as_slice()) {
+            (ManualPathMode::FixedEntry, [h1]) => {
+                if !tier1_keys.contains(&h1.identity_key()) && tier2_keys.contains(&h1.identity_key()) {
+                    return Err(ChainError::DagValidation {
+                        exit_id: exit.id.clone(),
+                        reason: "fixed-entry route in split_2tier mode must start from Tier 1".to_owned(),
+                    });
+                }
             }
+            (ManualPathMode::Exact | ManualPathMode::FixedEnds | ManualPathMode::FixedSegment, [h1, h2]) => {
+                let h1_in_t2_only = !tier1_keys.contains(&h1.identity_key()) && tier2_keys.contains(&h1.identity_key());
+                let h2_in_t1_only = !tier2_keys.contains(&h2.identity_key()) && tier1_keys.contains(&h2.identity_key());
+                if h1_in_t2_only || h2_in_t1_only {
+                    return Err(ChainError::DagValidation {
+                        exit_id: exit.id.clone(),
+                        reason: "2-hop manual route in split_2tier mode must flow from Tier 1 to Tier 2".to_owned(),
+                    });
+                }
+            }
+            _ => {}
         }
     }
     Ok(())
 }
 
 fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &str) -> Result<(), ChainError> {
-    if spec.hops.len() > 2 {
-        return Err(ChainError::DagValidation {
-            exit_id: exit.id.clone(),
-            reason: format!("{label} route supports at most 2 relay hops"),
-        });
+    let max_hops = usize::from(exit.relay_pool.max_hops.max(2));
+    match spec.mode {
+        ManualPathMode::Exact => {
+            if spec.hops.len() > max_hops {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!("{label} route supports at most {max_hops} relay hops"),
+                });
+            }
+        }
+        ManualPathMode::FixedEntry => {
+            if spec.hops.len() != 1 {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!("{label} fixed-entry route requires exactly 1 entry relay"),
+                });
+            }
+        }
+        ManualPathMode::FixedExit => {
+            if spec.hops.len() != 1 {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!("{label} fixed-exit route requires exactly 1 exit-bridge relay"),
+                });
+            }
+        }
+        ManualPathMode::FixedEnds | ManualPathMode::FixedSegment => {
+            if spec.hops.len() != 2 {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!("{label} 2-hop constraint route requires exactly 2 relays"),
+                });
+            }
+        }
     }
     for hop in &spec.hops {
         if hop.display_name.starts_with(RESERVED_OBJECT_PREFIX) {
@@ -105,7 +141,7 @@ fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &s
                 ),
             });
         }
-        if hop.identity_key() == exit.exit_node.identity_key() {
+        if hop.identity_key() == exit.exit_node.identity_key() || hop.fingerprint == exit.exit_node.fingerprint {
             return Err(ChainError::DagValidation {
                 exit_id: exit.id.clone(),
                 reason: format!("{label} route cannot loop exit node '{}' as a relay", hop.display_name),
@@ -113,7 +149,7 @@ fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &s
         }
     }
     if let [h1, h2] = spec.hops.as_slice() {
-        if h1.identity_key() == h2.identity_key() {
+        if h1.identity_key() == h2.identity_key() || h1.fingerprint == h2.fingerprint {
             return Err(ChainError::DagValidation {
                 exit_id: exit.id.clone(),
                 reason: format!("{label} route repeats relay '{}'", h1.display_name),
@@ -132,7 +168,24 @@ fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &s
     Ok(())
 }
 
+fn path_has_duplicate_hop(path: &CompiledPath) -> bool {
+    for (i, a) in path.hops.iter().enumerate() {
+        for b in &path.hops[i + 1..] {
+            if a.fingerprint == b.fingerprint
+                || (a.source_id == b.source_id && a.display_name == b.display_name)
+                || (!a.entry_domain.is_empty() && a.entry_domain == b.entry_domain)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn push_unique_path(out: &mut Vec<CompiledPath>, seen: &mut HashSet<String>, path: CompiledPath) -> bool {
+    if path_has_duplicate_hop(&path) {
+        return false;
+    }
     if seen.insert(path.path_id.clone()) {
         out.push(path);
         true

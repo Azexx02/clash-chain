@@ -9,7 +9,7 @@ use crate::supervisor::{
     ExitGuardState, apply_active_path_meta, diagnose_distinct_entry_fault, is_path_broken, running_state,
     trip_breakers, try_recover_manual_primary,
 };
-use crate::telemetry::{ExitIpCheckResult, ExitRuntimeState, ExitTelemetry, FreezeReason, PathOrigin};
+use crate::telemetry::{ExitRuntimeState, ExitTelemetry, FreezeReason, PathOrigin};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock, watch};
@@ -25,6 +25,7 @@ pub struct ExitGuardEngine<G, C = SystemClock> {
     pub(crate) active_exit_ids: RwLock<BTreeSet<String>>,
     pub(crate) exits: RwLock<HashMap<String, Arc<Mutex<ExitGuardState>>>>,
     pub(crate) baselines: RwLock<HashMap<String, String>>,
+    pub(crate) verified_ip_cache: RwLock<HashMap<(String, String), (String, u64)>>,
     pub(crate) history: RwLock<HistoryStore>,
     pub(crate) network_id: RwLock<String>,
     pub(crate) budget: Mutex<BudgetLedger>,
@@ -42,6 +43,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             active_exit_ids: RwLock::new(BTreeSet::new()),
             exits: RwLock::new(HashMap::new()),
             baselines: RwLock::new(HashMap::new()),
+            verified_ip_cache: RwLock::new(HashMap::new()),
             history: RwLock::new(HistoryStore::default()),
             network_id: RwLock::new("default-net".to_owned()),
             budget: Mutex::new(BudgetLedger::default()),
@@ -74,6 +76,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             next.insert(exit_id.clone(), Arc::new(Mutex::new(state)));
         }
         *self.exits.write().await = next;
+        self.verified_ip_cache.write().await.clear();
         self.bump_revision();
     }
 
@@ -90,59 +93,6 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             out.insert(id, lock.lock().await.telemetry.clone());
         }
         out
-    }
-
-    pub async fn verify_exit_ip(&self, exit_id: &str) -> Result<ExitIpCheckResult, ChainError> {
-        let lock = self
-            .exits
-            .read()
-            .await
-            .get(exit_id)
-            .cloned()
-            .ok_or_else(|| ChainError::ExitNotFound {
-                exit_id: exit_id.to_owned(),
-            })?;
-        let path_obj = {
-            let guard = lock.lock().await;
-            guard
-                .active_path()
-                .map(|p| p.obj_name.clone())
-                .ok_or_else(|| ChainError::IpProbe {
-                    detail: format!("exit '{exit_id}' has no active path"),
-                })?
-        };
-        let ip_echo_url = self.probe.read().await.ip_echo_url.clone();
-        let observed_ip = self.gateway.fetch_exit_ip(&path_obj, &ip_echo_url).await?;
-
-        let mut baselines = self.baselines.write().await;
-        let baseline = baselines
-            .entry(exit_id.to_owned())
-            .or_insert_with(|| observed_ip.clone())
-            .clone();
-        drop(baselines);
-
-        let matches_baseline = observed_ip == baseline;
-        let mut guard = lock.lock().await;
-        guard.telemetry.baseline_exit_ip = Some(baseline.clone());
-        guard.telemetry.observed_exit_ip = Some(observed_ip.clone());
-        if !matches_baseline {
-            guard.telemetry.state = ExitRuntimeState::Frozen {
-                reason: FreezeReason::IpDrift {
-                    baseline_ip: baseline.clone(),
-                    observed_ip: observed_ip.clone(),
-                },
-            };
-            guard.telemetry.message = Some("Detected exit IP drift; optimization frozen".to_owned());
-        }
-        drop(guard);
-        self.bump_revision();
-        Ok(ExitIpCheckResult {
-            exit_id: exit_id.to_owned(),
-            path_obj,
-            observed_ip,
-            baseline_ip: Some(baseline),
-            matches_baseline,
-        })
     }
 
     pub async fn tick_exit(&self, exit_id: &str) -> Result<(), ChainError> {

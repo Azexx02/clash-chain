@@ -1,10 +1,12 @@
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
 export function GlobalAlertBanners() {
+  const t = useT()
   const globalBypassWarning = useRoutingStore((s) => s.globalBypassWarning)
   const alerts = useRoutingStore((s) => s.alerts)
   const actionError = useRoutingStore((s) => s.actionError)
@@ -24,9 +26,10 @@ export function GlobalAlertBanners() {
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
-              全局模式已暂停业务强锁（
-              {globalBypassWarning.bypassedClaimNames.join('、')}
-              ），当前全部流量均走 {globalBypassWarning.activeGlobalLabel}
+              {t.bypassWarningPrefix}
+              {globalBypassWarning.bypassedClaimNames.join(', ')}
+              {t.bypassWarningMid}
+              {globalBypassWarning.activeGlobalLabel}
             </span>
           </div>
           <Button
@@ -36,7 +39,7 @@ export function GlobalAlertBanners() {
               void switchMode('rule')
             }}
           >
-            切回规则模式
+            {t.switchBackRuleMode}
           </Button>
         </div>
       )}
@@ -54,12 +57,15 @@ export function GlobalAlertBanners() {
 
       {actionError !== null && (
         <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
-          <span>操作失败：{actionError}</span>
+          <span>
+            {t.actionFailedPrefix}
+            {actionError}
+          </span>
           <button
             type="button"
             onClick={clearActionError}
             className="rounded p-0.5 hover:bg-destructive/20"
-            aria-label="关闭错误提示"
+            aria-label={t.closeErrorTip}
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -68,12 +74,15 @@ export function GlobalAlertBanners() {
 
       {mutation.status === 'error' && (
         <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
-          <span>拓扑更新失败：{mutation.reason}</span>
+          <span>
+            {t.topologyUpdateFailedPrefix}
+            {mutation.reason}
+          </span>
           <button
             type="button"
             onClick={clearMutationError}
             className="rounded p-0.5 hover:bg-destructive/20"
-            aria-label="关闭拓扑错误提示"
+            aria-label={t.closeErrorTip}
           >
             <X className="h-3.5 w-3.5" />
           </button>

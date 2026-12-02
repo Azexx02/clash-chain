@@ -1,7 +1,9 @@
 use crate::asset::AssetPool;
+use crate::custom_groups::CompiledGroups;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{
-    ChainWorkspaceConfig, ClaimMatch, ClaimTarget, FailPolicy, Layer1Claim, Layer2Engine, OutboundTarget, ServicePackId,
+    ChainWorkspaceConfig, ClaimMatch, ClaimTarget, FailPolicy, Layer1Claim, Layer2Engine, OutboundTarget,
+    ServicePackId, default_cn_direct_rules,
 };
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::{Mapping, Value};
@@ -20,7 +22,7 @@ pub(crate) const LAN_RULES: &[&str] = &[
 ];
 
 #[must_use]
-pub fn build_managed_dns(pool: &AssetPool) -> Mapping {
+pub fn build_managed_dns(_pool: &AssetPool) -> Mapping {
     let mut dns = Mapping::new();
     dns.insert(Value::from("enable"), Value::from(true));
     dns.insert(Value::from("ipv6"), Value::from(false));
@@ -38,32 +40,27 @@ pub fn build_managed_dns(pool: &AssetPool) -> Mapping {
         Value::from("direct-nameserver"),
         seq_str(&["223.5.5.5", "119.29.29.29"]),
     );
-
-    let has_domain_servers = pool
-        .all_nodes()
-        .into_iter()
-        .any(|node| node.entry_domain.parse::<IpAddr>().is_err());
-    if has_domain_servers {
-        // Bootstrap proxy server domains outside the proxy tunnel to avoid DNS deadlock.
-        dns.insert(
-            Value::from("proxy-server-nameserver"),
-            seq_str(&["223.5.5.5", "119.29.29.29"]),
-        );
-    }
+    // mihomo requires non-empty proxy-server-nameserver whenever respect-rules is true.
+    dns.insert(
+        Value::from("proxy-server-nameserver"),
+        seq_str(&["223.5.5.5", "119.29.29.29"]),
+    );
     dns
 }
 
-pub fn build_mode_2a_rules(
+pub(crate) fn build_mode_2a_rules_with_groups(
     workspace: &ChainWorkspaceConfig,
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
+    groups: &CompiledGroups,
     alerts: &mut Vec<CompileAlert>,
 ) -> Vec<String> {
-    let mut rules = build_rule_preamble(workspace, pool, healthy_exits, default_outbound_target, alerts);
+    let mut rules = build_rule_preamble(workspace, pool, healthy_exits, default_outbound_target, groups, alerts);
 
     let Layer2Engine::Builtin {
         cn_direct,
+        cn_direct_rules,
         custom_direct,
         custom_reject,
     } = &workspace.routing.layer2_engine;
@@ -78,8 +75,16 @@ pub fn build_mode_2a_rules(
         }
     }
     if *cn_direct {
-        rules.push("GEOSITE,cn,DIRECT".to_owned());
-        rules.push("GEOIP,CN,DIRECT".to_owned());
+        match cn_direct_rules {
+            Some(custom_cn) => {
+                for raw in custom_cn {
+                    if let Some(rule) = normalize_rule_line(raw, "DIRECT") {
+                        rules.push(rule);
+                    }
+                }
+            }
+            None => rules.extend(default_cn_direct_rules()),
+        }
     }
 
     rules.push(format!("MATCH,{RESERVED_OBJECT_PREFIX}default_outbound"));
@@ -91,6 +96,7 @@ fn build_rule_preamble(
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
+    groups: &CompiledGroups,
     alerts: &mut Vec<CompileAlert>,
 ) -> Vec<String> {
     let mut rules = Vec::new();
@@ -100,7 +106,7 @@ fn build_rule_preamble(
     }
 
     for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
-        let target = resolve_claim_target(claim, pool, healthy_exits, default_outbound_target, alerts);
+        let target = resolve_claim_target(claim, pool, healthy_exits, default_outbound_target, groups, alerts);
         for rule_prefix in expand_claim_match(&claim.match_rule) {
             rules.push(format!("{rule_prefix},{target}"));
         }
@@ -117,8 +123,16 @@ pub fn collect_active_exit_ids(workspace: &ChainWorkspaceConfig) -> BTreeSet<Str
                 active.insert(exit_id.clone());
             }
             for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
-                if let ClaimTarget::ChainExit { exit_id } = &claim.target {
-                    active.insert(exit_id.clone());
+                match &claim.target {
+                    ClaimTarget::ChainExit { exit_id } => {
+                        active.insert(exit_id.clone());
+                    }
+                    ClaimTarget::CustomGroup { group_id } => {
+                        if let Some(group) = workspace.custom_groups.iter().find(|g| g.id == *group_id) {
+                            active.extend(group.exit_ids.iter().cloned());
+                        }
+                    }
+                    ClaimTarget::RegularNode { .. } | ClaimTarget::SourceGroup { .. } => {}
                 }
             }
         }
@@ -147,6 +161,7 @@ fn resolve_claim_target(
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
+    groups: &CompiledGroups,
     alerts: &mut Vec<CompileAlert>,
 ) -> String {
     match &claim.target {
@@ -154,31 +169,38 @@ fn resolve_claim_target(
             if healthy_exits.contains(exit_id) {
                 return format!("{RESERVED_OBJECT_PREFIX}{exit_id}.sel");
             }
-            apply_claim_fail_policy(
-                claim,
-                format!(
-                    "Fixed exit '{exit_id}' referenced by claim '{}' is unavailable",
-                    claim.name
-                ),
-                Some(exit_id.clone()),
-                default_outbound_target,
-                alerts,
-            )
+            let reason = format!(
+                "Fixed exit '{exit_id}' referenced by claim '{}' is unavailable",
+                claim.name
+            );
+            apply_claim_fail_policy(claim, reason, Some(exit_id.clone()), default_outbound_target, alerts)
         }
         ClaimTarget::RegularNode { node } => {
             if let Some(physical) = pool.find_node(node) {
                 return physical.effective_proxy_name().to_owned();
             }
-            apply_claim_fail_policy(
-                claim,
-                format!(
-                    "Node '{}' referenced by claim '{}' is missing",
-                    node.display_name, claim.name
-                ),
-                None,
-                default_outbound_target,
-                alerts,
-            )
+            let reason = format!(
+                "Node '{}' referenced by claim '{}' is missing",
+                node.display_name, claim.name
+            );
+            apply_claim_fail_policy(claim, reason, None, default_outbound_target, alerts)
+        }
+        ClaimTarget::CustomGroup { group_id } => {
+            if let Some(name) = groups.custom_group_targets.get(group_id) {
+                return name.clone();
+            }
+            let reason = format!("Custom group '{group_id}' for claim '{}' has no members", claim.name);
+            apply_claim_fail_policy(claim, reason, None, default_outbound_target, alerts)
+        }
+        ClaimTarget::SourceGroup { source_id, group_name } => {
+            if let Some(name) = groups
+                .source_group_targets
+                .get(&(source_id.clone(), group_name.clone()))
+            {
+                return name.clone();
+            }
+            let reason = format!("Group '{group_name}' for claim '{}' has no members", claim.name);
+            apply_claim_fail_policy(claim, reason, None, default_outbound_target, alerts)
         }
     }
 }

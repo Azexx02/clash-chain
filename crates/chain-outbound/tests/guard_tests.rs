@@ -114,6 +114,7 @@ fn make_exit(pool: &AssetPool) -> ChainExitConfig {
         id: "exit_us".to_owned(),
         display_name: "US-Office".to_owned(),
         exit_node: us_exit,
+        board_id: "default".to_owned(),
         direct_to_exit: DirectToExitPolicy::FallbackOnly,
         paused: false,
         relay_pool: RelayPoolConfig {
@@ -122,15 +123,24 @@ fn make_exit(pool: &AssetPool) -> ChainExitConfig {
                 source_id: "s1".to_owned(),
                 label: "SubA".to_owned(),
                 exclude: Vec::new(),
+                instance_id: None,
             }],
             tier2_sources: Vec::new(),
             exclude: Vec::new(),
             max_per_entry: 2,
+            ..RelayPoolConfig::default()
         },
         manual_route: ManualRouteConfig {
-            primary: Some(ManualPathSpec { hops: vec![hk] }),
-            backups: vec![ManualPathSpec { hops: vec![sg] }],
+            primary: Some(ManualPathSpec {
+                hops: vec![hk],
+                ..Default::default()
+            }),
+            backups: vec![ManualPathSpec {
+                hops: vec![sg],
+                ..Default::default()
+            }],
             strict_manual_only: false,
+            ..ManualRouteConfig::default()
         },
     }
 }
@@ -152,6 +162,7 @@ async fn guard_escalates_on_failure_and_detects_ip_drift() {
         },
         chain_exits: vec![exit],
         probe: ProbeSettings::default(),
+        ..ChainWorkspaceConfig::default()
     };
 
     let compiled = compile_mode_2a(&workspace, &pool, 17899).unwrap();
@@ -232,6 +243,7 @@ async fn guard_attributes_exit_unreachable_and_handles_target_control() {
         },
         chain_exits: vec![exit],
         probe: ProbeSettings::default(),
+        ..ChainWorkspaceConfig::default()
     };
 
     let compiled = compile_mode_2a(&workspace, &pool, 17899).unwrap();

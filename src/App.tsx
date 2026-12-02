@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { subscribeAppEvents } from '@/api/tauri'
+import { AppContextMenu } from '@/components/layout/AppContextMenu'
 import { AppShell } from '@/components/layout/AppShell'
 import type { NavSection } from '@/components/layout/Sidebar'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,8 @@ import { HomeFeature } from '@/features/home'
 import { RoutingFeature } from '@/features/routing'
 import { SettingsFeature } from '@/features/settings'
 import { SubscriptionsFeature } from '@/features/subscriptions'
+import { useT } from '@/locales/messages'
+import { useLocaleStore } from '@/stores/localeStore'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useThemeStore } from '@/stores/themeStore'
 
@@ -32,6 +35,7 @@ function renderSection(section: NavSection) {
 }
 
 export function App() {
+  const t = useT()
   const [activeSection, setActiveSection] = useState<NavSection>('home')
 
   const loadState = useRoutingStore((s) => s.loadState)
@@ -40,9 +44,11 @@ export function App() {
   const refreshVerge = useRoutingStore((s) => s.refreshVerge)
   const refreshProfiles = useRoutingStore((s) => s.refreshProfiles)
   const initTheme = useThemeStore((s) => s.initTheme)
+  const initLocale = useLocaleStore((s) => s.initLocale)
 
   useEffect(() => {
     const stopTheme = initTheme()
+    initLocale()
     void hydrateAll()
     let disposed = false
     let unlisten: (() => void) | undefined
@@ -70,7 +76,14 @@ export function App() {
       stopTheme()
       unlisten?.()
     }
-  }, [hydrateAll, initTheme, refreshChain, refreshProfiles, refreshVerge])
+  }, [
+    hydrateAll,
+    initLocale,
+    initTheme,
+    refreshChain,
+    refreshProfiles,
+    refreshVerge,
+  ])
 
   if (loadState.status !== 'ready') {
     return (
@@ -81,11 +94,12 @@ export function App() {
           </CardHeader>
           <CardContent className="flex flex-col gap-3 text-xs text-muted-foreground">
             {loadState.status === 'loading' ? (
-              <span>正在初始化链式代理运行时与路由状态…</span>
+              <span>{t.appInitLoading}</span>
             ) : (
               <>
                 <span className="text-destructive">
-                  初始化失败：{loadState.reason}
+                  {t.appInitFailed}
+                  {loadState.reason}
                 </span>
                 <div>
                   <Button
@@ -95,7 +109,7 @@ export function App() {
                       void hydrateAll()
                     }}
                   >
-                    重试连接
+                    {t.appRetryConnect}
                   </Button>
                 </div>
               </>
@@ -107,8 +121,14 @@ export function App() {
   }
 
   return (
-    <AppShell activeSection={activeSection} onSelectSection={setActiveSection}>
-      {renderSection(activeSection)}
-    </AppShell>
+    <>
+      <AppContextMenu />
+      <AppShell
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+      >
+        {renderSection(activeSection)}
+      </AppShell>
+    </>
   )
 }

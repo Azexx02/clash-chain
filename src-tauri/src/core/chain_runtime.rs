@@ -2,7 +2,6 @@ use crate::config::{Config, IProfiles};
 use crate::core::CoreManager;
 use crate::core::chain_gateway::{
     TauriMihomoGateway, allocate_probe_port, load_asset_pool, overlay_compiled_mapping, persist_workspace,
-    read_workspace_from_disk,
 };
 use crate::core::chain_scan::ScanRegistry;
 use crate::core::manager::RunningMode;
@@ -12,11 +11,10 @@ use crate::singleton;
 use anyhow::Result;
 use chain_outbound::{
     AssetPool, BudgetStatusView, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput,
-    CompileAlert, ExitGuardEngine, ExitIpCheckResult, ExitTelemetry, GlobalBypassWarning, GuardSupervisor,
-    OutboundTarget, ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace,
-    validate_exit_dag_with_pool,
+    CompileAlert, ExitGuardEngine, ExitTelemetry, GlobalBypassWarning, GuardSupervisor, OutboundTarget, ProbeSettings,
+    RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace, validate_exit_dag_with_pool,
 };
-use clash_verge_logging::{Type, logging};
+use clash_verge_logging::{Type, logging, logging_error};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -66,18 +64,27 @@ impl ChainRuntimeService {
     }
 
     pub async fn init(&self) {
-        match read_workspace_from_disk().await {
-            Ok(Some(ws)) => *self.workspace.write().await = ws,
-            Ok(None) => {}
-            Err(err) => logging!(warn, Type::Config, "Failed to load chain_outbound.yaml: {err:#}"),
-        }
+        self.load_workspace_early().await;
         self.init_l3_history_and_network().await;
         let token = self.lifecycle_token.lock().child_token();
         self.spawn_l3_telemetry_forwarder(token);
         if let Err(err) = self.rebuild_from_current_profiles().await {
             logging!(warn, Type::Core, "Initial chain-outbound rebuild skipped: {err:#}");
         }
+        let ready = Self::first_healthy_selector(self.last_compilation.read().await.as_ref());
+        let check_name = ready.as_deref().unwrap_or("_co.probe_sel");
+        if !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning)
+            && Handle::mihomo().get_proxy_by_name(check_name).await.is_err()
+        {
+            let _ = CoreManager::global().update_config_forced().await;
+        }
         self.sync_after_core_reload().await;
+    }
+
+    fn first_healthy_selector(compiled: Option<&CompilationOutput>) -> Option<String> {
+        compiled
+            .and_then(|c| c.compiled_exits.values().find(|e| e.healthy))
+            .map(|e| e.selector_group.clone())
     }
 
     /// Cancels all Guard and telemetry background tasks synchronously on app exit.
@@ -140,6 +147,15 @@ impl ChainRuntimeService {
                 .cloned()
                 .collect();
             let guard_token = self.lifecycle_token.lock().child_token();
+            if !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
+                self.scans
+                    .restart_initial_probe(
+                        Arc::clone(&self.guard),
+                        guard_token.child_token(),
+                        Self::first_healthy_selector(Some(&compiled)),
+                    )
+                    .await;
+            }
             self.supervisor
                 .restart_with_token(
                     Arc::clone(&self.guard),
@@ -149,17 +165,16 @@ impl ChainRuntimeService {
                 )
                 .await;
         } else {
+            self.scans.cancel_initial_probe().await;
             self.supervisor.stop().await;
         }
         Handle::notify_chain_state_changed();
         AsyncHandler::spawn(|| async {
             if !Handle::global().is_exiting() {
                 Self::global().refresh_network_and_persist_history().await;
-                clash_verge_logging::logging_error!(Type::Tray, crate::core::tray::Tray::global().update_menu().await);
-                clash_verge_logging::logging_error!(
-                    Type::Tray,
-                    crate::core::tray::Tray::global().update_tooltip().await
-                );
+                let tray = crate::core::tray::Tray::global();
+                logging_error!(Type::Tray, tray.update_menu().await);
+                logging_error!(Type::Tray, tray.update_tooltip().await);
             }
         });
     }
@@ -244,6 +259,18 @@ impl ChainRuntimeService {
         let pool = self.asset_pool.read().await.clone();
         validate_exit_dag_with_pool(&exit, &pool)?;
         self.mutate_workspace(move |ws| {
+            let synced_board = ws.boards.iter_mut().find(|b| b.id == exit.board_id).map(|board| {
+                board.relay_pool = exit.relay_pool.clone();
+                board.shared_edges = chain_outbound::model::extract_shared_edges(&exit.manual_route.edges);
+                board.clone()
+            });
+            if let Some(board) = &synced_board {
+                for sibling in &mut ws.chain_exits {
+                    if sibling.board_id == exit.board_id && sibling.id != exit.id {
+                        board.sync_to_exit(sibling);
+                    }
+                }
+            }
             if let Some(slot) = ws.chain_exits.iter_mut().find(|e| e.id == exit.id) {
                 *slot = exit;
             } else {
@@ -283,19 +310,7 @@ impl ChainRuntimeService {
         .await
     }
 
-    pub async fn save_probe_settings(&self, probe: ProbeSettings) -> Result<ChainSnapshotView> {
-        self.mutate_workspace(|ws| {
-            ws.probe = probe;
-            Ok(())
-        })
-        .await
-    }
-
-    pub async fn verify_exit_ip(&self, exit_id: &str) -> Result<ExitIpCheckResult> {
-        Ok(self.guard.verify_exit_ip(exit_id).await?)
-    }
-
-    async fn mutate_workspace<F>(&self, f: F) -> Result<ChainSnapshotView>
+    pub(crate) async fn mutate_workspace<F>(&self, f: F) -> Result<ChainSnapshotView>
     where
         F: FnOnce(&mut ChainWorkspaceConfig) -> Result<()>,
     {

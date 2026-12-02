@@ -36,6 +36,7 @@ pub enum FrontendEvent<'a> {
     },
     PendingFailuresChanged,
     ChainStateChanged,
+    ChainScanProgress(chain_outbound::ScanProgress),
     #[cfg(target_os = "linux")]
     ThemeChanged {
         theme: tauri::Theme,
@@ -411,6 +412,25 @@ fn sample_frontend_events(uid: &str) -> Vec<(FrontendEvent<'_>, &'static str, se
         ),
         (FrontendEvent::ChainStateChanged, "chain://state-changed", json!(null)),
         (
+            FrontendEvent::ChainScanProgress(chain_outbound::ScanProgress {
+                exit_id: "exit_1".to_owned(),
+                stage: chain_outbound::ScanStage::Stage1,
+                completed: 1,
+                total: 2,
+                current_label: "HK-01".to_owned(),
+                skipped_unreachable_relays: 0,
+            }),
+            "chain://scan-progress",
+            json!({
+                "exitId": "exit_1",
+                "stage": "stage1",
+                "completed": 1,
+                "total": 2,
+                "currentLabel": "HK-01",
+                "skippedUnreachableRelays": 0,
+            }),
+        ),
+        (
             FrontendEvent::ProfileChanged {
                 current_profile_id: uid,
             },
@@ -463,6 +483,7 @@ frontend_events! {
     run_state: crate::core::runstate::RunStateView = "verge://run-state-changed", FrontendEvent::RunStateChanged { state } => state;
     pending_failures: () = "verge://pending-failures-changed", FrontendEvent::PendingFailuresChanged => ();
     chain_state: () = "chain://state-changed", FrontendEvent::ChainStateChanged => ();
+    chain_scan_progress: chain_outbound::ScanProgress = "chain://scan-progress", FrontendEvent::ChainScanProgress(progress) => progress;
 }
 
 #[derive(serde::Serialize, specta::Type)]

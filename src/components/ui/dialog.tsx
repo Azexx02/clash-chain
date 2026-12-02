@@ -10,6 +10,8 @@ export const DialogTrigger = DialogPrimitive.Trigger
 export function DialogContent({
   className,
   children,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content>) {
   return (
@@ -20,6 +22,24 @@ export function DialogContent({
           'fixed top-1/2 left-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-lg border border-border bg-card p-5 text-card-foreground shadow-lg',
           className,
         )}
+        onPointerDownOutside={(e) => {
+          if (
+            (e.target as Element | null)?.closest('[data-app-context-menu]')
+          ) {
+            e.preventDefault()
+            return
+          }
+          onPointerDownOutside?.(e)
+        }}
+        onInteractOutside={(e) => {
+          if (
+            (e.target as Element | null)?.closest('[data-app-context-menu]')
+          ) {
+            e.preventDefault()
+            return
+          }
+          onInteractOutside?.(e)
+        }}
         {...props}
       >
         {children}

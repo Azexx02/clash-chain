@@ -24,6 +24,10 @@ pub trait Clock: Send + Sync {
     fn local_hour(&self) -> u8 {
         u8::try_from((self.now_unix_secs() / 3600) % 24).unwrap_or(0)
     }
+
+    fn utc_offset_secs(&self) -> i32 {
+        0
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -37,5 +41,9 @@ impl Clock for SystemClock {
     fn local_hour(&self) -> u8 {
         use chrono::Timelike as _;
         u8::try_from(chrono::Local::now().hour()).unwrap_or(0)
+    }
+
+    fn utc_offset_secs(&self) -> i32 {
+        chrono::Local::now().offset().local_minus_utc()
     }
 }

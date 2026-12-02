@@ -2,38 +2,64 @@ import type { Edge, Node } from '@xyflow/react'
 
 import type {
   ChainExit,
+  ManualEdgePriority,
   NodeRef,
+  RelayPoolConfig,
   RelaySourceItem,
-  RelayTierMode,
   SubscriptionSummary,
 } from '@/api/chain'
 import {
+  capsuleExpandKey,
+  collectConnectedHandlesMap,
   collectSwimlaneRelayItems,
   countCapsuleMembers,
   describeRelaySource,
-  isNodeExcludedByPatterns,
-  isSameNodeRef,
+  exitCanvasNodeId,
+  LOCAL_DIRECT_NODE_ID,
+  packageMemberNodeId,
+  relayCanvasNodeId,
   relaySourceKey,
+  resolvePackageMembers,
 } from '@/features/chain-workbench/swimlaneItems'
-
-export { isNodeExcludedByPatterns, isSameNodeRef, relaySourceKey }
+import { type MessageMap, getT } from '@/locales/messages'
 
 export type LocalDirectNodeData = {
   kind: 'localDirect'
+  connectedHandles: string[]
 }
 
 export type RelayNodeData = {
   tier: 1 | 2
   sourceKind: RelaySourceItem['kind']
   sourceKey: string
+  expandKey: string
   label: string
   subtitle: string
   removable: boolean
   nodeRef?: NodeRef
   memberCount?: number
-  excludedCount?: number
+  expanded?: boolean
+  connectedHandles: string[]
   onRemove?: (tier: 1 | 2, sourceKey: string) => void
-  onEditExclude?: (tier: 1 | 2, sourceKey: string) => void
+  onToggleExpand?: (expandKey: string) => void
+}
+
+export type PackageGroupNodeData = {
+  tier: 1 | 2
+  packageKey: string
+  width: number
+  height: number
+}
+
+export type PackageMemberNodeData = {
+  tier: 1 | 2
+  packageKey: string
+  expandKey: string
+  nodeRef: NodeRef
+  label: string
+  subtitle: string
+  connectedHandles: string[]
+  onRemoveMember?: (tier: 1 | 2, packageKey: string, fp: string) => void
 }
 
 export type ExitNodeData = {
@@ -42,232 +68,261 @@ export type ExitNodeData = {
   entryDomain: string
   paused: boolean
   hasManual: boolean
+  hasAnchoredStart: boolean
   selected: boolean
+  connectedHandles: string[]
   onSelect?: (exitId: string) => void
 }
 
 export type WorkbenchNode =
   | Node<LocalDirectNodeData, 'localDirect'>
   | Node<RelayNodeData, 'relayNode'>
+  | Node<PackageGroupNodeData, 'packageGroup'>
+  | Node<PackageMemberNodeData, 'packageMember'>
   | Node<ExitNodeData, 'exitNode'>
 
+export type RouteEdgeCategory = 'auto' | 'custom' | 'priority'
+
 type RouteEdgeData = {
-  variant: 'auto' | 'primary' | 'backup'
+  variant: 'auto' | 'manual'
+  category: RouteEdgeCategory
+  priority?: ManualEdgePriority
+  isActiveRoute?: boolean
+  edgeIds?: string[]
   label: string
-  routeSlot: string
-  showActions: boolean
-  onPromote?: (routeSlot: string) => void
-  onDelete?: (routeSlot: string) => void
+  deletable: boolean
+  onDelete?: (edgeIds: string[]) => void
+  onTogglePriority?: (
+    edgeIds: string[],
+    nextPriority: ManualEdgePriority,
+  ) => void
 }
 
 export type WorkbenchEdge = Edge<RouteEdgeData, 'routeEdge'>
 
 export interface LayoutCallbacks {
   onRemoveRelay?: (tier: 1 | 2, sourceKey: string) => void
-  onEditExclude?: (tier: 1 | 2, sourceKey: string) => void
+  onToggleExpand?: (expandKey: string) => void
+  onRemoveMember?: (tier: 1 | 2, sourceKey: string, fp: string) => void
   onSelectExit?: (exitId: string) => void
-  onPromoteRoute?: (routeSlot: string) => void
-  onDeleteRoute?: (routeSlot: string) => void
 }
 
-export const LOCAL_DIRECT_NODE_ID = 'local-direct'
+export const SWIMLANE_COL_WIDTH = 240
+export const SWIMLANE_EXIT_WIDTH = 256
+export const SWIMLANE_COL_PAD = 16
+export const SWIMLANE_NODE_HEIGHT = 76
+export const SWIMLANE_CHILD_HEIGHT = 46
 export const SWIMLANE_COL_X = {
   local: 24,
-  tier1: 310,
-  tier2: 600,
-  exitUnified: 600,
-  exitSplit: 890,
+  tier1: 384,
+  tier2: 744,
+  exitUnified: 744,
+  exitSplit: 1104,
 } as const
-
-export function relayCanvasNodeId(tier: 1 | 2, item: RelaySourceItem): string {
-  return `t${tier}:${relaySourceKey(item)}`
-}
-
-export function exitCanvasNodeId(exitId: string): string {
-  return `exit:${exitId}`
-}
 
 function buildTierNodes(
   items: RelaySourceItem[],
-  explicitKeys: Set<string>,
   tier: 1 | 2,
   x: number,
-  callbacks: LayoutCallbacks,
+  relayPool: RelayPoolConfig,
+  selectedExit: ChainExit | null,
   subscriptions: SubscriptionSummary[],
-): WorkbenchNode[] {
-  return items.map((item, idx) => {
+  expandedCapsules: ReadonlySet<string>,
+  connectedMap: Map<string, Set<string>>,
+  callbacks: LayoutCallbacks,
+  workspaceExcluded?: ReadonlySet<string>,
+  t: MessageMap = getT(),
+): { nodes: WorkbenchNode[]; height: number } {
+  const nodes: WorkbenchNode[] = []
+  let y = 24
+  for (const item of items) {
     const key = relaySourceKey(item)
-    const meta = describeRelaySource(item)
-    const counts = countCapsuleMembers(item, subscriptions)
-    return {
-      id: relayCanvasNodeId(tier, item),
+    const expKey = capsuleExpandKey(tier, key)
+    const nodeId = relayCanvasNodeId(tier, item)
+    const expanded = item.kind !== 'node' && expandedCapsules.has(expKey)
+    const { label, subtitle } = describeRelaySource(item, t)
+    const counts =
+      item.kind === 'node'
+        ? undefined
+        : countCapsuleMembers(item, subscriptions, workspaceExcluded)
+    const members = expanded
+      ? resolvePackageMembers(
+          item,
+          subscriptions,
+          relayPool.exclude,
+          selectedExit?.exitNode ?? null,
+          workspaceExcluded,
+        )
+      : []
+    if (expanded) {
+      nodes.push({
+        id: `pkggroup:${tier}:${key}`,
+        type: 'packageGroup',
+        position: { x: x - 8, y: y - 8 },
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        zIndex: -10,
+        data: {
+          tier,
+          packageKey: key,
+          width: SWIMLANE_COL_WIDTH + 16,
+          height:
+            SWIMLANE_NODE_HEIGHT +
+            20 +
+            members.length * (SWIMLANE_CHILD_HEIGHT + 6),
+        },
+      })
+    }
+
+    nodes.push({
+      id: nodeId,
       type: 'relayNode',
-      position: { x, y: 24 + idx * 92 },
+      position: { x, y },
       draggable: false,
       data: {
         tier,
         sourceKind: item.kind,
         sourceKey: key,
-        label: meta.label,
-        subtitle: meta.subtitle,
-        removable: explicitKeys.has(key),
+        expandKey: expKey,
+        label,
+        subtitle,
+        removable: true,
         nodeRef: item.kind === 'node' ? item.node : undefined,
-        memberCount: counts.memberCount,
-        excludedCount: counts.excludedCount,
+        memberCount: counts?.memberCount,
+        expanded,
+        connectedHandles: Array.from(connectedMap.get(nodeId) ?? []),
         onRemove: callbacks.onRemoveRelay,
-        onEditExclude: callbacks.onEditExclude,
+        onToggleExpand: callbacks.onToggleExpand,
       },
-    }
-  })
-}
+    })
+    y += SWIMLANE_NODE_HEIGHT + 12
 
-function buildExitNodes(
-  exits: ChainExit[],
-  selectedExitId: string | null,
-  exitX: number,
-  onSelectExit?: (exitId: string) => void,
-): WorkbenchNode[] {
-  return exits.map((exit, idx) => ({
-    id: exitCanvasNodeId(exit.id),
-    type: 'exitNode',
-    position: { x: exitX, y: 24 + idx * 124 },
-    draggable: false,
-    data: {
-      exitId: exit.id,
-      displayName: exit.displayName,
-      entryDomain: exit.exitNode.entryDomain,
-      paused: exit.paused,
-      hasManual:
-        exit.manualRoute.primary !== null ||
-        exit.manualRoute.backups.length > 0,
-      selected: selectedExitId === exit.id,
-      onSelect: onSelectExit,
-    },
-  }))
+    for (const member of members) {
+      const childId = packageMemberNodeId(tier, key, member)
+      nodes.push({
+        id: childId,
+        type: 'packageMember',
+        position: { x: x + 18, y },
+        draggable: false,
+        data: {
+          tier,
+          packageKey: key,
+          expandKey: expKey,
+          nodeRef: member,
+          label: member.displayName,
+          subtitle: member.entryDomain || t.pkgMemberSubDefault,
+          connectedHandles: Array.from(connectedMap.get(childId) ?? []),
+          onRemoveMember: callbacks.onRemoveMember,
+        },
+      })
+      y += SWIMLANE_CHILD_HEIGHT + 6
+    }
+    if (expanded) y += 10
+  }
+  return { nodes, height: Math.max(180, y + 12) }
 }
 
 export function computeSwimlaneLayout(
-  exits: ChainExit[],
+  boardExits: ChainExit[],
   selectedExitId: string | null,
-  tierModeOverride?: RelayTierMode,
+  relayPool: RelayPoolConfig,
+  subscriptions: SubscriptionSummary[],
   callbacks: LayoutCallbacks = {},
-  subscriptions?: SubscriptionSummary[],
-): WorkbenchNode[] {
-  const subs = subscriptions ?? []
+  expandedCapsules: ReadonlySet<string> = new Set(),
+  workspaceExcluded?: ReadonlySet<string>,
+  t: MessageMap = getT(),
+): { nodes: WorkbenchNode[]; columnHeight: number } {
   const selectedExit =
-    exits.find((e) => e.id === selectedExitId) ?? exits[0] ?? null
-  const tierMode =
-    tierModeOverride ?? selectedExit?.relayPool.tierMode ?? 'unified'
-  const nodes: WorkbenchNode[] = [
-    {
-      id: LOCAL_DIRECT_NODE_ID,
-      type: 'localDirect',
-      position: { x: SWIMLANE_COL_X.local, y: 24 },
-      draggable: false,
-      data: { kind: 'localDirect' },
-    },
-  ]
-
-  if (selectedExit) {
-    const { tier1, tier2 } = collectSwimlaneRelayItems(selectedExit, tierMode)
-    const t1Explicit = new Set(
-      selectedExit.relayPool.tier1Sources.map(relaySourceKey),
-    )
-    const t2Explicit = new Set(
-      selectedExit.relayPool.tier2Sources.map(relaySourceKey),
-    )
-    nodes.push(
-      ...buildTierNodes(
-        tier1,
-        t1Explicit,
-        1,
-        SWIMLANE_COL_X.tier1,
+    boardExits.find((e) => e.id === selectedExitId) ?? boardExits[0] ?? null
+  const splitMode = relayPool.tierMode === 'split2_tier'
+  const connectedMap = collectConnectedHandlesMap(
+    selectedExit,
+    relayPool,
+    subscriptions,
+    expandedCapsules,
+    workspaceExcluded,
+  )
+  const pools = collectSwimlaneRelayItems(relayPool)
+  const t1 = buildTierNodes(
+    pools.tier1,
+    1,
+    SWIMLANE_COL_X.tier1,
+    relayPool,
+    selectedExit,
+    subscriptions,
+    expandedCapsules,
+    connectedMap,
+    callbacks,
+    workspaceExcluded,
+    t,
+  )
+  const t2 = splitMode
+    ? buildTierNodes(
+        pools.tier2,
+        2,
+        SWIMLANE_COL_X.tier2,
+        relayPool,
+        selectedExit,
+        subscriptions,
+        expandedCapsules,
+        connectedMap,
         callbacks,
-        subs,
-      ),
-    )
-    if (tierMode === 'split2_tier') {
-      nodes.push(
-        ...buildTierNodes(
-          tier2,
-          t2Explicit,
-          2,
-          SWIMLANE_COL_X.tier2,
-          callbacks,
-          subs,
-        ),
+        workspaceExcluded,
+        t,
       )
-    }
-  }
+    : { nodes: [], height: 180 }
 
-  const exitX =
-    tierMode === 'split2_tier'
-      ? SWIMLANE_COL_X.exitSplit
-      : SWIMLANE_COL_X.exitUnified
-  nodes.push(
-    ...buildExitNodes(
-      exits,
-      selectedExit?.id ?? null,
-      exitX,
-      callbacks.onSelectExit,
-    ),
+  const exitX = splitMode
+    ? SWIMLANE_COL_X.exitSplit
+    : SWIMLANE_COL_X.exitUnified
+  const columnHeight = Math.max(
+    180,
+    t1.height,
+    t2.height,
+    boardExits.length * 116 + 36,
   )
-  return nodes
-}
+  const localY = Math.max(
+    24,
+    Math.round((columnHeight - SWIMLANE_NODE_HEIGHT) / 2),
+  )
 
-export function findCanvasPhysicalNode(
-  exit: ChainExit,
-  canvasNodeId: string,
-): { tier: 1 | 2; node: NodeRef } | null {
-  const { tier1, tier2 } = collectSwimlaneRelayItems(
-    exit,
-    exit.relayPool.tierMode,
-  )
-  for (const item of tier1) {
-    if (item.kind === 'node' && relayCanvasNodeId(1, item) === canvasNodeId) {
-      return { tier: 1, node: item.node }
+  const localNode: WorkbenchNode = {
+    id: LOCAL_DIRECT_NODE_ID,
+    type: 'localDirect',
+    position: { x: SWIMLANE_COL_X.local, y: localY },
+    draggable: false,
+    data: {
+      kind: 'localDirect',
+      connectedHandles: Array.from(
+        connectedMap.get(LOCAL_DIRECT_NODE_ID) ?? [],
+      ),
+    },
+  }
+  const exitNodes: WorkbenchNode[] = boardExits.map((exit, idx) => {
+    const eid = exitCanvasNodeId(exit.id)
+    return {
+      id: eid,
+      type: 'exitNode',
+      position: { x: exitX, y: 24 + idx * 116 },
+      draggable: false,
+      data: {
+        exitId: exit.id,
+        displayName: exit.displayName,
+        entryDomain: exit.exitNode.entryDomain,
+        paused: exit.paused,
+        hasManual: exit.manualRoute.edges.length > 0,
+        hasAnchoredStart: exit.manualRoute.edges.some(
+          (e) => e.from.kind === 'local',
+        ),
+        selected: exit.id === selectedExit?.id,
+        connectedHandles: Array.from(connectedMap.get(eid) ?? []),
+        onSelect: callbacks.onSelectExit,
+      },
     }
+  })
+  return {
+    nodes: [localNode, ...t1.nodes, ...t2.nodes, ...exitNodes],
+    columnHeight,
   }
-  for (const item of tier2) {
-    if (item.kind === 'node' && relayCanvasNodeId(2, item) === canvasNodeId) {
-      return { tier: 2, node: item.node }
-    }
-  }
-  return null
-}
-
-export function isValidDagConnection(
-  sourceId: string,
-  targetId: string,
-  exit: ChainExit | null,
-): boolean {
-  if (!exit || sourceId === targetId) {
-    return false
-  }
-  const targetExitId = exitCanvasNodeId(exit.id)
-  if (sourceId === LOCAL_DIRECT_NODE_ID) {
-    return targetId === targetExitId
-  }
-  const sourceHop = findCanvasPhysicalNode(exit, sourceId)
-  if (!sourceHop || isSameNodeRef(sourceHop.node, exit.exitNode)) {
-    return false
-  }
-  if (targetId === targetExitId) {
-    return true
-  }
-  if (exit.relayPool.tierMode !== 'split2_tier' || sourceHop.tier !== 1) {
-    return false
-  }
-  const targetHop = findCanvasPhysicalNode(exit, targetId)
-  if (
-    !targetHop ||
-    targetHop.tier !== 2 ||
-    isSameNodeRef(sourceHop.node, targetHop.node)
-  ) {
-    return false
-  }
-  return !(
-    sourceHop.node.entryDomain !== '' &&
-    sourceHop.node.entryDomain === targetHop.node.entryDomain
-  )
 }

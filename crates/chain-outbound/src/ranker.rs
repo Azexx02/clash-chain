@@ -1,9 +1,8 @@
 use crate::bottleneck::refresh_exit_bottleneck;
-use crate::budget::qualifies_challenger;
+use crate::budget::{apply_slot_transition, format_path_label, qualifies_challenger};
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
 use crate::guard::{Clock, ExitGuardEngine, MihomoGateway};
-use crate::history::{TimeSlot, apply_slot_transition};
 use crate::model::ProbeSettings;
 use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_path_broken, running_state};
 use crate::telemetry::{ExitRuntimeState, FreezeReason, PathOrigin};
@@ -29,14 +28,18 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         }
 
         let now = self.clock.now_unix_secs();
-        let slot = TimeSlot::from_hour(self.clock.local_hour());
+        let exit_fp = {
+            let guard = lock.lock().await;
+            guard.info.exit_fingerprint.clone()
+        };
+        let (slot, _) = self.current_slot_env(&exit_fp).await;
         let mut state = lock.lock().await;
         let Some(active) = eligible_active_path(&state) else {
             return Ok(());
         };
         state.telemetry.active_time_slot = Some(slot);
         let slot_deferred = apply_slot_transition(&mut state.ranker, slot, now);
-        if matches!(active.origin, PathOrigin::ManualPrimary | PathOrigin::ManualBackup)
+        if active.origin == PathOrigin::ManualPrimary
             || (state.ranker.next_rank_ts > 0 && now < state.ranker.next_rank_ts)
         {
             if now >= state.ranker.next_keepwarm_ts {
@@ -105,52 +108,79 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         let mut used_ids: HashSet<String> = HashSet::from([active.path_id.clone()]);
         let mut used_entries: HashSet<String> = HashSet::from([active.entry_domain.clone()]);
 
-        let mut auto1: Vec<CompiledPath> = state
+        let backups: Vec<CompiledPath> = state
             .info
             .paths
             .iter()
-            .filter(|p| p.origin == PathOrigin::Auto1Hop && !is_path_broken(state, p, now))
+            .filter(|p| p.origin == PathOrigin::ManualBackup && !is_path_broken(state, p, now))
             .cloned()
             .collect();
-        self.sort_auto1_by_prior(&mut auto1, &state.info.exit_fingerprint, now)
+        let has_backups = !backups.is_empty();
+        let has_real_path = state
+            .info
+            .paths
+            .iter()
+            .any(|p| !is_path_broken(state, p, now) && !crate::pool_slots::is_loopback_path(p));
+        let mut prior_pool = if has_backups {
+            backups
+        } else {
+            state
+                .info
+                .paths
+                .iter()
+                .filter(|p| {
+                    p.origin == PathOrigin::Auto1Hop
+                        && !is_path_broken(state, p, now)
+                        && (!has_real_path || !crate::pool_slots::is_loopback_path(p))
+                })
+                .cloned()
+                .collect()
+        };
+        self.sort_paths_by_prior(&mut prior_pool, &state.info.exit_fingerprint, now)
             .await;
-        for path in &auto1 {
-            if picked.len() >= 3 {
-                break;
-            }
-            if !used_ids.contains(&path.path_id) && used_entries.insert(path.entry_domain.clone()) {
-                used_ids.insert(path.path_id.clone());
-                picked.push(path.clone());
-            }
-        }
 
-        if let Some(pinned_id) = state.ranker.pinned_challenger.clone()
-            && let Some(pinned) = state.info.paths.iter().find(|p| p.path_id == pinned_id)
-            && !is_path_broken(state, pinned, now)
-            && used_ids.insert(pinned.path_id.clone())
-        {
-            picked.push(pinned.clone());
-        }
-
-        let remaining: Vec<CompiledPath> = state
-            .info
-            .paths
-            .iter()
-            .filter(|p| !used_ids.contains(&p.path_id) && !is_path_broken(state, p, now))
-            .cloned()
+        let remaining_pool: Vec<CompiledPath> = if has_backups {
+            prior_pool
+                .iter()
+                .filter(|p| !used_ids.contains(&p.path_id))
+                .cloned()
+                .collect()
+        } else {
+            state
+                .info
+                .paths
+                .iter()
+                .filter(|p| {
+                    !used_ids.contains(&p.path_id)
+                        && !is_path_broken(state, p, now)
+                        && (!has_real_path || !crate::pool_slots::is_loopback_path(p))
+                })
+                .cloned()
+                .collect()
+        };
+        pick_distinct_and_pinned(
+            &prior_pool,
+            &remaining_pool,
+            state.ranker.pinned_challenger.as_deref(),
+            &mut used_ids,
+            &mut used_entries,
+            &mut picked,
+        );
+        let remaining: Vec<CompiledPath> = remaining_pool
+            .into_iter()
+            .filter(|p| !used_ids.contains(&p.path_id))
             .collect();
-        if remaining.is_empty() {
-            return picked;
-        }
-        let offset = state.ranker.exploration_cursor % remaining.len();
-        state.ranker.exploration_cursor = state.ranker.exploration_cursor.wrapping_add(1);
-        for cand in remaining.iter().cycle().take(remaining.len()).skip(offset) {
-            if picked.len() >= SHORTLIST_TARGET {
-                break;
-            }
-            if cand.origin != PathOrigin::Auto2Hop || self.pass_2hop_stage1_filter(state, cand, probe).await {
-                used_ids.insert(cand.path_id.clone());
-                picked.push(cand.clone());
+        if !remaining.is_empty() {
+            let offset = state.ranker.exploration_cursor % remaining.len();
+            state.ranker.exploration_cursor = state.ranker.exploration_cursor.wrapping_add(1);
+            for cand in remaining.iter().cycle().take(remaining.len()).skip(offset) {
+                if picked.len() >= SHORTLIST_TARGET {
+                    break;
+                }
+                if cand.origin != PathOrigin::Auto2Hop || self.pass_2hop_stage1_filter(state, cand, probe).await {
+                    used_ids.insert(cand.path_id.clone());
+                    picked.push(cand.clone());
+                }
             }
         }
         picked
@@ -277,14 +307,27 @@ fn eligible_active_path(state: &ExitGuardState) -> Option<CompiledPath> {
     state.active_path().cloned()
 }
 
-fn format_path_label(path: &CompiledPath) -> String {
-    if path.hops.is_empty() {
-        "DIRECT".to_owned()
-    } else {
-        path.hops
-            .iter()
-            .map(|h| h.display_name.clone())
-            .collect::<Vec<_>>()
-            .join("→")
+fn pick_distinct_and_pinned(
+    prior_pool: &[CompiledPath],
+    candidate_pool: &[CompiledPath],
+    pinned_id: Option<&str>,
+    used_ids: &mut HashSet<String>,
+    used_entries: &mut HashSet<String>,
+    picked: &mut Vec<CompiledPath>,
+) {
+    for path in prior_pool {
+        if picked.len() >= 3 {
+            break;
+        }
+        if !used_ids.contains(&path.path_id) && used_entries.insert(path.entry_domain.clone()) {
+            used_ids.insert(path.path_id.clone());
+            picked.push(path.clone());
+        }
+    }
+    if let Some(pid) = pinned_id
+        && let Some(pinned) = candidate_pool.iter().find(|p| p.path_id == pid)
+        && used_ids.insert(pinned.path_id.clone())
+    {
+        picked.push(pinned.clone());
     }
 }

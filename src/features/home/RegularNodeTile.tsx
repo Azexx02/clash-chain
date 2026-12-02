@@ -4,6 +4,7 @@ import { memo } from 'react'
 import type { NodeRef } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { type MessageMap, useT } from '@/locales/messages'
 import {
   useNodeDelay,
   useNodeTesting,
@@ -20,18 +21,19 @@ interface RegularNodeTileProps {
 function delayBadgeMeta(
   delay: number | null | undefined,
   testing: boolean,
+  t: MessageMap,
 ): {
   text: string
   variant: 'outline' | 'success' | 'warning' | 'destructive'
 } {
   if (testing) {
-    return { text: '测速中', variant: 'outline' }
+    return { text: t.delayTesting, variant: 'outline' }
   }
   if (delay === undefined) {
     return { text: '--', variant: 'outline' }
   }
   if (delay === null) {
-    return { text: '超时', variant: 'destructive' }
+    return { text: t.delayTimeout, variant: 'destructive' }
   }
   if (delay < 150) {
     return { text: `${delay}ms`, variant: 'success' }
@@ -48,10 +50,11 @@ export const RegularNodeTile = memo(function RegularNodeTile({
   selected,
   onSelect,
 }: RegularNodeTileProps) {
+  const t = useT()
   const delay = useNodeDelay(node.sourceId, node.fingerprint)
   const testing = useNodeTesting(node.sourceId, node.fingerprint)
   const probeNodes = useTelemetryStore((s) => s.probeNodes)
-  const badge = delayBadgeMeta(delay, testing)
+  const badge = delayBadgeMeta(delay, testing, t)
 
   return (
     <div
@@ -83,7 +86,7 @@ export const RegularNodeTile = memo(function RegularNodeTile({
         <button
           type="button"
           disabled={testing}
-          title="测试此节点延迟"
+          title={t.testNodeDelayTip}
           onClick={(e) => {
             e.stopPropagation()
             void probeNodes([node])

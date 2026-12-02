@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 const PATH_BACKOFF_SECS: [u64; 3] = [300, 900, 1800];
 const ENTRY_BREAKER_SECS: u64 = 900;
 const PROBE_TIMEOUT_MS: u32 = 5_000;
+const PERIODIC_REOPT_INTERVAL: Duration = Duration::from_secs(900);
 pub(crate) const FAILBACK_COOLDOWN_SECS: u64 = 600;
 pub(crate) const FAILBACK_RECOVERY_STREAK: u32 = 3;
 
@@ -115,14 +116,22 @@ impl GuardSupervisor {
         let coordinator_engine = Arc::clone(&engine);
         let coordinator_token = token.child_token();
         tokio::spawn(async move {
+            let mut last_reopt = tokio::time::Instant::now();
             loop {
                 tokio::select! {
                     () = coordinator_token.cancelled() => return,
                     () = tokio::time::sleep(Duration::from_secs(delay_secs)) => {
                         let active_now = coordinator_engine.refresh_dynamic_active_set().await;
+                        let do_reopt = last_reopt.elapsed() >= PERIODIC_REOPT_INTERVAL;
+                        if do_reopt {
+                            last_reopt = tokio::time::Instant::now();
+                        }
                         for exit_id in active_now {
                             let _ = coordinator_engine.tick_exit(&exit_id).await;
                             let _ = coordinator_engine.rank_tick_exit(&exit_id).await;
+                            if do_reopt {
+                                let _ = coordinator_engine.reoptimize_exit_rtt(&exit_id, &coordinator_token).await;
+                            }
                         }
                     }
                 }

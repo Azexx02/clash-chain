@@ -1,12 +1,5 @@
-import {
-  AlertTriangle,
-  Download,
-  FilePlus2,
-  FolderOpen,
-  Package,
-  RefreshCw,
-} from 'lucide-react'
-import { useState } from 'react'
+import { Download, FilePlus2, FolderOpen, RefreshCw } from 'lucide-react'
+import { useMemo, useState } from 'react'
 
 import {
   createLocalProfile,
@@ -17,7 +10,7 @@ import {
   updateProfileById,
 } from '@/api/routing'
 import { normalizeCommandError } from '@/api/tauri'
-import { Badge } from '@/components/ui/badge'
+import { CustomProxyGroupsSection } from '@/components/CustomProxyGroupsSection'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -35,14 +28,24 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input, Textarea } from '@/components/ui/input'
+import { ParsedSubscriptionCard } from '@/features/subscriptions/ParsedSubscriptionCard'
 import { ProfileItemCard } from '@/features/subscriptions/ProfileItemCard'
+import { SubscriptionNodesDialog } from '@/features/subscriptions/SubscriptionNodesDialog'
+import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
 export function SubscriptionsFeature() {
+  const t = useT()
   const profiles = useRoutingStore((s) => s.profiles)
   const refreshProfiles = useRoutingStore((s) => s.refreshProfiles)
   const subscriptions = useTopologyStore((s) => s.subscriptions)
+  const subscriptionExcludedNodes = useTopologyStore(
+    (s) => s.subscriptionExcludedNodes,
+  )
+  const setSubscriptionExcludedNodes = useTopologyStore(
+    (s) => s.setSubscriptionExcludedNodes,
+  )
 
   const [urlInput, setUrlInput] = useState('')
   const [localName, setLocalName] = useState('')
@@ -50,13 +53,36 @@ export function SubscriptionsFeature() {
   const [localOpen, setLocalOpen] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [manageTarget, setManageTarget] = useState<{
+    sourceId: string
+    isPostImport: boolean
+  } | null>(null)
 
-  const runAction = async (key: string, fn: () => Promise<void>) => {
+  const excludedSet = useMemo(
+    () => new Set(subscriptionExcludedNodes),
+    [subscriptionExcludedNodes],
+  )
+
+  const openPostImportReview = (prevIds: Set<string>) => {
+    const added = useTopologyStore
+      .getState()
+      .subscriptions.find((s) => !prevIds.has(s.sourceId) && s.nodes.length > 0)
+    if (added) {
+      setManageTarget({ sourceId: added.sourceId, isPostImport: true })
+    }
+  }
+
+  const runAction = async (
+    key: string,
+    fn: () => Promise<void>,
+    prevIdsForReview?: Set<string>,
+  ) => {
     setBusyId(key)
     setErrorMsg(null)
     try {
       await fn()
       await refreshProfiles()
+      if (prevIdsForReview) openPostImportReview(prevIdsForReview)
     } catch (error) {
       setErrorMsg(normalizeCommandError(error))
     } finally {
@@ -66,22 +92,27 @@ export function SubscriptionsFeature() {
 
   const handleImportUrl = () => {
     const trimmed = urlInput.trim()
-    if (!trimmed) {
-      return
-    }
-    void runAction('import', async () => {
-      await importProfileFromUrl(trimmed)
-      setUrlInput('')
-    })
+    if (!trimmed) return
+    const prevIds = new Set(subscriptions.map((s) => s.sourceId))
+    void runAction(
+      'import',
+      async () => {
+        await importProfileFromUrl(trimmed)
+        setUrlInput('')
+      },
+      prevIds,
+    )
   }
 
   const handleImportFile = async () => {
+    const prevIds = new Set(subscriptions.map((s) => s.sourceId))
     setBusyId('import-file')
     setErrorMsg(null)
     try {
       const imported = await importLocalProfileFile()
       if (imported) {
         await refreshProfiles()
+        openPostImportReview(prevIds)
       }
     } catch (error) {
       setErrorMsg(normalizeCommandError(error))
@@ -92,15 +123,18 @@ export function SubscriptionsFeature() {
 
   const handleCreateLocal = () => {
     const name = localName.trim()
-    if (!name || !localYaml.trim()) {
-      return
-    }
-    void runAction('create-local', async () => {
-      await createLocalProfile(name, localYaml)
-      setLocalName('')
-      setLocalYaml('')
-      setLocalOpen(false)
-    })
+    if (!name || !localYaml.trim()) return
+    const prevIds = new Set(subscriptions.map((s) => s.sourceId))
+    void runAction(
+      'create-local',
+      async () => {
+        await createLocalProfile(name, localYaml)
+        setLocalName('')
+        setLocalYaml('')
+        setLocalOpen(false)
+      },
+      prevIds,
+    )
   }
 
   const items = (profiles?.items ?? []).filter(
@@ -112,12 +146,9 @@ export function SubscriptionsFeature() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold text-foreground">
-            订阅与资产解析
+            {t.subsTitle}
           </h1>
-          <p className="text-xs text-muted-foreground">
-            支持远程订阅 URL、本地 YAML
-            文件导入与节点片段创建，导入后立即同步资产池与运行内核
-          </p>
+          <p className="text-xs text-muted-foreground">{t.subsSubtitle}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -130,29 +161,28 @@ export function SubscriptionsFeature() {
             }}
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            <span>{busyId === 'import-file' ? '导入中…' : '导入本地文件'}</span>
+            <span>
+              {busyId === 'import-file' ? t.importingBtn : t.importLocalFileBtn}
+            </span>
           </Button>
 
           <Dialog open={localOpen} onOpenChange={setLocalOpen}>
             <DialogTrigger asChild>
               <Button size="sm" variant="outline">
                 <FilePlus2 className="h-3.5 w-3.5" />
-                <span>新建本地 YAML</span>
+                <span>{t.newLocalYamlBtn}</span>
               </Button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>创建本地订阅 / 节点片段</DialogTitle>
-                <DialogDescription>
-                  粘贴 Clash YAML 配置，系统将抽取 `proxies` 与 `proxy-groups`
-                  进入资产池。
-                </DialogDescription>
+                <DialogTitle>{t.createLocalTitle}</DialogTitle>
+                <DialogDescription>{t.createLocalDesc}</DialogDescription>
               </DialogHeader>
               <div className="flex flex-col gap-3 text-xs">
                 <Input
                   value={localName}
                   onChange={(e) => setLocalName(e.target.value)}
-                  placeholder="订阅源名称（例如：自建落地节点）"
+                  placeholder={t.localNamePlaceholder}
                 />
                 <Textarea
                   value={localYaml}
@@ -168,7 +198,7 @@ export function SubscriptionsFeature() {
                     onClick={() => setLocalOpen(false)}
                     disabled={busyId === 'create-local'}
                   >
-                    取消
+                    {t.cancelBtn}
                   </Button>
                   <Button
                     disabled={
@@ -178,7 +208,9 @@ export function SubscriptionsFeature() {
                     }
                     onClick={handleCreateLocal}
                   >
-                    {busyId === 'create-local' ? '保存中…' : '创建并解析'}
+                    {busyId === 'create-local'
+                      ? t.savingBtn
+                      : t.createAndParseBtn}
                   </Button>
                 </div>
               </div>
@@ -196,23 +228,22 @@ export function SubscriptionsFeature() {
             }}
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>重编译配置</span>
+            <span>{t.recompileBtn}</span>
           </Button>
         </div>
       </div>
 
       {errorMsg && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/15 px-3.5 py-2 text-xs text-destructive">
-          操作失败：{errorMsg}
+          {t.actionFailedPrefix}
+          {errorMsg}
         </div>
       )}
 
       <Card>
         <CardHeader>
-          <CardTitle>导入远程订阅 URL</CardTitle>
-          <CardDescription>
-            支持多机场并行导入；节点改名后优先按特征指纹无损重绑
-          </CardDescription>
+          <CardTitle>{t.importUrlTitle}</CardTitle>
+          <CardDescription>{t.importUrlDesc}</CardDescription>
         </CardHeader>
         <CardContent className="flex gap-2">
           <Input
@@ -226,7 +257,7 @@ export function SubscriptionsFeature() {
             onClick={handleImportUrl}
           >
             <Download className="h-3.5 w-3.5" />
-            <span>{busyId === 'import' ? '拉取中…' : '导入订阅'}</span>
+            <span>{busyId === 'import' ? t.fetchingBtn : t.importSubBtn}</span>
           </Button>
         </CardContent>
       </Card>
@@ -234,14 +265,14 @@ export function SubscriptionsFeature() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>订阅与配置列表 ({items.length})</CardTitle>
-            <CardDescription>
-              已过滤内部覆写与脚本碎片，仅展示订阅与本地配置文件
-            </CardDescription>
+            <CardTitle>
+              {t.profilesListTitle} ({items.length})
+            </CardTitle>
+            <CardDescription>{t.profilesListDesc}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
             {items.length === 0 ? (
-              <p className="text-xs text-muted-foreground">暂无配置文件</p>
+              <p className="text-xs text-muted-foreground">{t.noProfilesTip}</p>
             ) : (
               items.map((item) => (
                 <ProfileItemCard
@@ -266,46 +297,47 @@ export function SubscriptionsFeature() {
 
         <Card>
           <CardHeader>
-            <CardTitle>已解析资产摘要 ({subscriptions.length})</CardTitle>
-            <CardDescription>
-              供工作台编排与强锁选择的实时节点与策略组胶囊
-            </CardDescription>
+            <CardTitle>
+              {t.parsedAssetsTitle} ({subscriptions.length})
+            </CardTitle>
+            <CardDescription>{t.parsedAssetsDesc}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-2.5">
             {subscriptions.length === 0 ? (
-              <p className="text-xs text-muted-foreground">暂无已解析资产</p>
+              <p className="text-xs text-muted-foreground">
+                {t.noParsedAssetsTip}
+              </p>
             ) : (
               subscriptions.map((sub) => (
-                <div
+                <ParsedSubscriptionCard
                   key={sub.sourceId}
-                  className="rounded-lg border border-border bg-muted/30 p-3 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-medium text-foreground">
-                      <Package className="h-3.5 w-3.5 text-primary" />
-                      <span>{sub.label}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="secondary">{sub.nodes.length} 节点</Badge>
-                      <Badge variant="outline">{sub.groups.length} 分组</Badge>
-                    </div>
-                  </div>
-                  {sub.warnings.length > 0 && (
-                    <div className="mt-2 flex flex-col gap-1 text-[11px] text-warning-foreground dark:text-warning">
-                      {sub.warnings.map((warn) => (
-                        <div key={warn} className="flex items-center gap-1">
-                          <AlertTriangle className="h-3 w-3 shrink-0" />
-                          <span>{warn}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                  sub={sub}
+                  excludedSet={excludedSet}
+                  onManageNodes={(sourceId) =>
+                    setManageTarget({ sourceId, isPostImport: false })
+                  }
+                />
               ))
             )}
           </CardContent>
         </Card>
       </div>
+
+      <CustomProxyGroupsSection />
+
+      <SubscriptionNodesDialog
+        subscription={
+          manageTarget
+            ? (subscriptions.find(
+                (s) => s.sourceId === manageTarget.sourceId,
+              ) ?? null)
+            : null
+        }
+        isPostImport={manageTarget?.isPostImport ?? false}
+        excludedRelayNodes={subscriptionExcludedNodes}
+        onClose={() => setManageTarget(null)}
+        onSaveExcluded={setSubscriptionExcludedNodes}
+      />
     </div>
   )
 }

@@ -1,21 +1,25 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { AlertCircle } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 
-import type { NodeRef, RelaySourceItem } from '@/api/chain'
+import type { NodeRef, RelaySourceItem, WorkbenchBoard } from '@/api/chain'
 import { AssetDrawer } from '@/features/chain-workbench/AssetDrawer'
 import { ExitInspector } from '@/features/chain-workbench/ExitInspector'
 import {
-  addRelaySourceToExit,
+  addRelaySourceToPool,
   createDefaultChainExit,
-  toggleNodeExcludedInCapsule,
+  snapshotPackageExclusions,
+  syncPoolToBoardExits,
 } from '@/features/chain-workbench/mutations'
 import { ResizeHandle } from '@/features/chain-workbench/ResizeHandle'
 import { SwimlaneCanvas } from '@/features/chain-workbench/SwimlaneCanvas'
-import { useTopologyStore } from '@/stores/topologyStore'
+import { useT } from '@/locales/messages'
+import {
+  createDefaultRelayPool,
+  useTopologyStore,
+} from '@/stores/topologyStore'
 
 const DRAWER_WIDTH_KEY = 'clash-chain:workbench-drawer-width'
-const INSPECTOR_WIDTH_KEY = 'clash-chain:workbench-inspector-width'
+const INSPECTOR_COLLAPSED_KEY = 'clash-chain:workbench-inspector-collapsed'
 
 function readStoredWidth(
   key: string,
@@ -26,143 +30,236 @@ function readStoredWidth(
   try {
     const raw = localStorage.getItem(key)
     const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN
-    if (Number.isFinite(parsed)) {
-      return Math.min(max, Math.max(min, parsed))
-    }
+    if (Number.isFinite(parsed)) return Math.min(max, Math.max(min, parsed))
     return fallback
   } catch {
     return fallback
   }
 }
 
-function saveStoredWidth(key: string, value: number): void {
+function readStoredBool(key: string, fallback: boolean): boolean {
   try {
-    localStorage.setItem(key, String(Math.round(value)))
+    const raw = localStorage.getItem(key)
+    return raw === null ? fallback : raw === 'true'
+  } catch {
+    return fallback
+  }
+}
+
+function saveStoredValue(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
   } catch {
     // Ignore storage quota errors in restricted webview contexts.
   }
 }
 
 export function ChainWorkbenchFeature() {
+  const t = useT()
   const subscriptions = useTopologyStore((s) => s.subscriptions)
   const chainExits = useTopologyStore((s) => s.chainExits)
+  const boards = useTopologyStore((s) => s.boards)
+  const selectedBoardId = useTopologyStore((s) => s.selectedBoardId)
+  const excludedRelayNodes = useTopologyStore((s) => s.excludedRelayNodes)
+  const subscriptionExcludedNodes = useTopologyStore(
+    (s) => s.subscriptionExcludedNodes,
+  )
   const selectedExitId = useTopologyStore((s) => s.selectedExitId)
   const mutation = useTopologyStore((s) => s.mutation)
+  const selectBoard = useTopologyStore((s) => s.selectBoard)
   const selectExit = useTopologyStore((s) => s.selectExit)
+  const saveBoards = useTopologyStore((s) => s.saveBoards)
   const upsertExit = useTopologyStore((s) => s.upsertExit)
   const deleteExit = useTopologyStore((s) => s.deleteExit)
   const togglePause = useTopologyStore((s) => s.togglePause)
   const verifyExitIp = useTopologyStore((s) => s.verifyExitIp)
-  const clearMutationError = useTopologyStore((s) => s.clearMutationError)
+  const toggleExcludedRelayNode = useTopologyStore(
+    (s) => s.toggleExcludedRelayNode,
+  )
+  const restoreAllExcludedRelayNodes = useTopologyStore(
+    (s) => s.restoreAllExcludedRelayNodes,
+  )
 
   const [drawerWidth, setDrawerWidth] = useState(() =>
     readStoredWidth(DRAWER_WIDTH_KEY, 300, 220, 520),
   )
-  const [inspectorWidth, setInspectorWidth] = useState(() =>
-    readStoredWidth(INSPECTOR_WIDTH_KEY, 304, 250, 460),
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(() =>
+    readStoredBool(INSPECTOR_COLLAPSED_KEY, false),
   )
 
+  const combinedPoolExcludedSet = useMemo(
+    () => new Set([...subscriptionExcludedNodes, ...excludedRelayNodes]),
+    [excludedRelayNodes, subscriptionExcludedNodes],
+  )
+
+  const activeBoard = useMemo(
+    () =>
+      boards.find((b) => b.id === selectedBoardId) ??
+      boards[0] ?? {
+        id: 'default',
+        name: t.defaultBoardName,
+        relayPool: createDefaultRelayPool(),
+        sharedEdges: [],
+      },
+    [boards, selectedBoardId, t.defaultBoardName],
+  )
+  const boardIds = useMemo(() => new Set(boards.map((b) => b.id)), [boards])
+  const boardExits = useMemo(
+    () =>
+      chainExits.filter(
+        (e) =>
+          e.boardId === activeBoard.id ||
+          (!boardIds.has(e.boardId) && activeBoard.id === boards[0]?.id),
+      ),
+    [activeBoard.id, boardIds, boards, chainExits],
+  )
   const selectedExit =
-    chainExits.find((e) => e.id === selectedExitId) ?? chainExits[0] ?? null
+    boardExits.find((e) => e.id === selectedExitId) ?? boardExits[0] ?? null
 
   const handleAddRelay = useCallback(
     (tier: 1 | 2, item: RelaySourceItem) => {
-      if (!selectedExit) {
-        return
-      }
-      void upsertExit(addRelaySourceToExit(selectedExit, tier, item))
+      const nextPool = addRelaySourceToPool(
+        activeBoard.relayPool,
+        tier,
+        snapshotPackageExclusions(item, combinedPoolExcludedSet),
+      )
+      const nextBoards = boards.map((b) =>
+        b.id === activeBoard.id ? { ...b, relayPool: nextPool } : b,
+      )
+      const byId = new Map(
+        syncPoolToBoardExits(nextPool, boardExits).map((e) => [e.id, e]),
+      )
+      void saveBoards(
+        nextBoards,
+        chainExits.map((e) => byId.get(e.id) ?? e),
+      )
     },
-    [selectedExit, upsertExit],
+    [
+      activeBoard,
+      boardExits,
+      boards,
+      chainExits,
+      combinedPoolExcludedSet,
+      saveBoards,
+    ],
   )
 
   const handleCreateExit = useCallback(
     (node: NodeRef) => {
-      const created = createDefaultChainExit(node, chainExits)
-      void upsertExit(created)
-    },
-    [chainExits, upsertExit],
-  )
-
-  const handleToggleExclude = useCallback(
-    (tier: 1 | 2, sourceKey: string, fingerprint: string) => {
-      if (!selectedExit) {
-        return
-      }
-      void upsertExit(
-        toggleNodeExcludedInCapsule(selectedExit, tier, sourceKey, fingerprint),
+      const created = createDefaultChainExit(
+        node,
+        chainExits,
+        activeBoard.id,
+        activeBoard.relayPool,
+        activeBoard.sharedEdges,
       )
+      void saveBoards(boards, [...chainExits, created]).then((ok) => {
+        if (ok) selectExit(created.id)
+      })
     },
-    [selectedExit, upsertExit],
+    [
+      activeBoard.id,
+      activeBoard.relayPool,
+      activeBoard.sharedEdges,
+      boards,
+      chainExits,
+      saveBoards,
+      selectExit,
+    ],
   )
 
-  const handleResizeDrawer = useCallback((dx: number) => {
-    setDrawerWidth((prev) => {
-      const next = Math.min(520, Math.max(220, prev + dx))
-      saveStoredWidth(DRAWER_WIDTH_KEY, next)
-      return next
+  const handleCreateBoard = useCallback(() => {
+    const idx = boards.length + 1
+    const created: WorkbenchBoard = {
+      id: `board_${Date.now().toString(36)}`,
+      name: `${t.boardNamePrefix} ${idx}`,
+      relayPool: createDefaultRelayPool(),
+      sharedEdges: [],
+    }
+    void saveBoards([...boards, created], chainExits).then((ok) => {
+      if (ok) selectBoard(created.id)
     })
-  }, [])
+  }, [boards, chainExits, saveBoards, selectBoard, t.boardNamePrefix])
 
-  const handleResizeInspector = useCallback((dx: number) => {
-    setInspectorWidth((prev) => {
-      const next = Math.min(460, Math.max(250, prev - dx))
-      saveStoredWidth(INSPECTOR_WIDTH_KEY, next)
-      return next
-    })
-  }, [])
+  const handleRenameBoard = useCallback(
+    (boardId: string, nextName: string) => {
+      const nextBoards = boards.map((b) =>
+        b.id === boardId ? { ...b, name: nextName } : b,
+      )
+      void saveBoards(nextBoards, chainExits)
+    },
+    [boards, chainExits, saveBoards],
+  )
+
+  const handleDeleteBoard = useCallback(
+    (boardId: string) => {
+      if (boards.length <= 1) return
+      const nextBoards = boards.filter((b) => b.id !== boardId)
+      const nextExits = chainExits.filter((e) => e.boardId !== boardId)
+      void saveBoards(nextBoards, nextExits).then((ok) => {
+        if (ok && selectedBoardId === boardId && nextBoards[0]) {
+          selectBoard(nextBoards[0].id)
+        }
+      })
+    },
+    [boards, chainExits, saveBoards, selectBoard, selectedBoardId],
+  )
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      {mutation.status === 'error' && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/15 px-4 py-2 text-xs text-destructive">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>拓扑校验 / 保存失败：{mutation.reason}</span>
-          </div>
-          <button
-            type="button"
-            className="underline"
-            onClick={clearMutationError}
-          >
-            忽略
-          </button>
-        </div>
-      )}
-
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <AssetDrawer
           width={drawerWidth}
           subscriptions={subscriptions}
-          selectedExit={selectedExit}
+          relayPool={activeBoard.relayPool}
+          subscriptionExcludedNodes={subscriptionExcludedNodes}
+          excludedRelayNodes={excludedRelayNodes}
           onAddRelay={handleAddRelay}
           onCreateExit={handleCreateExit}
-          onToggleExclude={handleToggleExclude}
+          onToggleGlobalExclude={toggleExcludedRelayNode}
+          onRestoreAllGlobalExcludes={restoreAllExcludedRelayNodes}
         />
 
         <ResizeHandle
-          ariaLabel="调整左侧资产池宽度"
-          onDelta={handleResizeDrawer}
+          ariaLabel={t.resizeDrawerAria}
+          onDelta={(dx) =>
+            setDrawerWidth((prev) => {
+              const next = Math.min(520, Math.max(220, prev + dx))
+              saveStoredValue(DRAWER_WIDTH_KEY, String(Math.round(next)))
+              return next
+            })
+          }
         />
 
         <ReactFlowProvider>
           <SwimlaneCanvas
-            chainExits={chainExits}
+            boards={boards}
+            activeBoard={activeBoard}
+            allExits={chainExits}
+            boardExits={boardExits}
             subscriptions={subscriptions}
+            dropExcludedSet={combinedPoolExcludedSet}
             selectedExit={selectedExit}
             selectedExitId={selectedExit?.id ?? null}
+            onSelectBoard={selectBoard}
+            onCreateBoard={handleCreateBoard}
+            onRenameBoard={handleRenameBoard}
+            onDeleteBoard={handleDeleteBoard}
             onSelectExit={selectExit}
-            onUpsertExit={upsertExit}
+            onSaveBoards={saveBoards}
             onCreateExit={handleCreateExit}
           />
         </ReactFlowProvider>
 
-        <ResizeHandle
-          ariaLabel="调整右侧检查器宽度"
-          onDelta={handleResizeInspector}
-        />
-
         <ExitInspector
-          width={inspectorWidth}
+          collapsed={inspectorCollapsed}
+          onToggleCollapse={() =>
+            setInspectorCollapsed((prev) => {
+              const next = !prev
+              saveStoredValue(INSPECTOR_COLLAPSED_KEY, String(next))
+              return next
+            })
+          }
           exit={selectedExit}
           saving={mutation.status === 'saving'}
           onSaveExit={upsertExit}

@@ -113,3 +113,21 @@ body,
 .react-flow__controls-button:hover {
   background: var(--accent);
 }
+
+.react-flow__edges {
+  z-index: 5;
+}
+
+.react-flow__edge-labels {
+  z-index: 25;
+}
+
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+.animate-route-flow {
+  animation: route-flow 0.9s linear infinite;
+}

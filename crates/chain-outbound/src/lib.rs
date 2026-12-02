@@ -5,19 +5,29 @@ pub mod asset;
 pub mod bottleneck;
 pub mod budget;
 pub mod compiler;
+pub mod custom_groups;
 pub mod dag;
 pub mod emit;
 pub mod error;
 pub mod fingerprint;
 pub mod gateway;
+pub mod graph_compile;
+pub mod graph_validate;
 pub mod guard;
 pub mod history;
+pub mod initial_probe;
+pub mod ip_verify;
 pub mod model;
+pub mod pool_expand;
+pub mod pool_slots;
 pub mod prober;
 pub mod prune;
 pub mod ranker;
 pub mod rebind;
+pub mod reoptimize;
+pub mod routing_model;
 pub mod rules;
+pub mod scan_stage1;
 pub mod scan_types;
 pub mod supervisor;
 pub mod telemetry;
@@ -31,14 +41,16 @@ pub use fingerprint::compute_proxy_fingerprint;
 pub use guard::{Clock, ExitGuardEngine, MihomoGateway, SystemClock};
 pub use history::{HistoryStore, PathPriorRecord, TimeSlot, compute_env_fingerprint};
 pub use model::{
-    ChainExitConfig, ChainWorkspaceConfig, ClaimMatch, ClaimTarget, ClientRoutingConfig, DirectToExitPolicy,
-    FailPolicy, Layer1Claim, Layer2Engine, ManualPathSpec, ManualRouteConfig, NodeRef, OutboundTarget, ProbeSettings,
-    RelayPoolConfig, RelaySourceItem, RelayTierMode, RoutingMode, ServicePackId,
+    ChainExitConfig, ChainWorkspaceConfig, ClaimMatch, ClaimTarget, ClientRoutingConfig, CustomProxyGroup,
+    CustomProxyGroupType, DirectToExitPolicy, FailPolicy, GraphEndpoint, Layer1Claim, Layer2Engine, ManualEdgePriority,
+    ManualGraphEdge, ManualPathMode, ManualPathSpec, ManualRouteConfig, NodeRef, OutboundTarget, ProbeSettings,
+    RelayPoolConfig, RelaySourceItem, RelayTierMode, RoutingMode, ServicePackId, WorkbenchBoard,
+    default_cn_direct_rules,
 };
-pub use prober::run_manual_funnel_scan;
-pub use prune::build_exit_paths;
+pub use prober::{run_manual_funnel_scan, run_manual_funnel_scan_with_progress};
+pub use prune::{build_exit_paths, build_exit_paths_with_excludes};
 pub use rebind::{parse_workspace_yaml_with_migration, rebind_workspace};
-pub use scan_types::{BudgetStatusView, ManualScanReport, PathScanEntry, ThroughputSample};
+pub use scan_types::{BudgetStatusView, ManualScanReport, PathScanEntry, ScanProgress, ScanStage, ThroughputSample};
 pub use supervisor::GuardSupervisor;
 pub use telemetry::{
     AlertSeverity, CompileAlert, ExitIpCheckResult, ExitRuntimeState, ExitTelemetry, FreezeReason, GlobalBypassWarning,

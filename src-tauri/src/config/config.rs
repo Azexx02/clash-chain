@@ -82,8 +82,16 @@ impl Config {
     pub async fn init_config_before_window() -> Result<()> {
         Self::ensure_default_profile_items().await?;
 
-        let verge = Self::verge().await.latest_arc();
-        clash_verge_i18n::sync_locale(verge.language.as_deref());
+        // Keep tray locale synchronized with the Chinese UI even on non-Chinese OS locales.
+        let verge_draft = Self::verge().await;
+        if verge_draft.latest_arc().language.as_deref() != Some("zh") {
+            verge_draft.edit_draft(|d| {
+                d.language = Some("zh".into());
+            });
+            verge_draft.apply();
+            let _ = verge_draft.data_arc().save_file().await;
+        }
+        clash_verge_i18n::sync_locale(verge_draft.latest_arc().language.as_deref());
 
         Ok(())
     }

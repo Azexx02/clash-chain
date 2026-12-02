@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AuditConnectionsTable } from '@/features/audit/AuditConnectionsTable'
+import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
@@ -22,6 +23,7 @@ interface LogEntry {
 }
 
 export function AuditFeature() {
+  const t = useT()
   const routing = useRoutingStore((s) => s.routing)
   const saveRouting = useRoutingStore((s) => s.saveRouting)
   const chainExits = useTopologyStore((s) => s.chainExits)
@@ -90,12 +92,12 @@ export function AuditFeature() {
         chainExits.find((e) => e.id === selectedExitId) ?? chainExits[0] ?? null
       const fallbackNode = subscriptions[0]?.nodes[0] ?? null
       if (!targetExit && !fallbackNode) {
-        setErrorMsg('当前没有任何固定出口或普通节点可供强锁')
+        setErrorMsg(t.auditNoTargetError)
         return
       }
       const claim: Layer1Claim = {
         id: `claim_${Date.now().toString(36)}`,
-        name: `审计强锁 ${value.trim()}`,
+        name: `${t.auditQuickLockName}${value.trim()}`,
         enabled: true,
         matchRule:
           kind === 'process'
@@ -111,12 +113,24 @@ export function AuditFeature() {
         layer1Claims: [...routing.layer1Claims, claim],
       })
       if (ok) {
+        const kindLabel = kind === 'process' ? t.matchProcess : t.matchDomain
         setNoticeMsg(
-          `已写入第 1 层强锁：${kind === 'process' ? '进程' : '域名'} ${value.trim()} → ${targetExit ? targetExit.displayName : fallbackNode?.displayName}`,
+          `${t.auditQuickLockNoticePrefix}${kindLabel}${value.trim()} → ${targetExit ? targetExit.displayName : fallbackNode?.displayName}`,
         )
       }
     },
-    [routing, chainExits, selectedExitId, subscriptions, saveRouting],
+    [
+      chainExits,
+      routing,
+      saveRouting,
+      selectedExitId,
+      subscriptions,
+      t.auditNoTargetError,
+      t.auditQuickLockName,
+      t.auditQuickLockNoticePrefix,
+      t.matchDomain,
+      t.matchProcess,
+    ],
   )
 
   const filtered = useMemo(() => {
@@ -138,12 +152,9 @@ export function AuditFeature() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold text-foreground">
-            连接审计与日志
+            {t.auditTitle}
           </h1>
-          <p className="text-xs text-muted-foreground">
-            核查实时连接命中的分流层级、真实出站链路与出口 IP，一键下发第 1
-            层强锁
-          </p>
+          <p className="text-xs text-muted-foreground">{t.auditSubtitle}</p>
         </div>
         <Button
           size="sm"
@@ -154,13 +165,14 @@ export function AuditFeature() {
           }}
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          <span>{refreshing ? '刷新中…' : '刷新数据'}</span>
+          <span>{refreshing ? t.refreshingBtn : t.refreshDataBtn}</span>
         </Button>
       </div>
 
       {errorMsg && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/15 px-3.5 py-2 text-xs text-destructive">
-          读取失败：{errorMsg}
+          {t.readFailedPrefix}
+          {errorMsg}
         </div>
       )}
       {noticeMsg && (
@@ -172,19 +184,21 @@ export function AuditFeature() {
       <Tabs defaultValue="audit">
         <TabsList>
           <TabsTrigger value="audit">
-            连接归属审计 ({filtered.length})
+            {t.auditTabConnections} ({filtered.length})
           </TabsTrigger>
-          <TabsTrigger value="logs">内核日志 ({logs.length})</TabsTrigger>
+          <TabsTrigger value="logs">
+            {t.auditTabLogs} ({logs.length})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="audit">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-4">
-              <CardTitle>活跃连接归属表</CardTitle>
+              <CardTitle>{t.auditTableTitle}</CardTitle>
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="过滤进程、域名或出口…"
+                placeholder={t.auditFilterPlaceholder}
                 className="h-8 w-64 text-xs"
               />
             </CardHeader>
@@ -204,15 +218,13 @@ export function AuditFeature() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Terminal className="h-4 w-4 text-primary" />
-                <span>mihomo 内核日志流</span>
+                <span>{t.auditLogsTitle}</span>
               </CardTitle>
             </CardHeader>
             <CardContent>
               <div className="h-96 overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] leading-relaxed text-foreground">
                 {logs.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    暂无内核日志输出
-                  </span>
+                  <span className="text-muted-foreground">{t.auditNoLogs}</span>
                 ) : (
                   logs.map((entry) => (
                     <div key={entry.seq} className="break-all">

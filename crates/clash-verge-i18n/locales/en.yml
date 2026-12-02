@@ -86,6 +86,13 @@ tray:
   vergeVersion: Clash Chain Version
   more: More
   exit: Exit
+  defaultOutbound: Default Outbound
+  globalOutbound: Global Outbound
+  configLoading: Loading configuration…
+  directLocal: DIRECT (Local)
+  statusPaused: Paused
+  statusReady: Ready
+  statusFrozen: Frozen
   tooltip:
     systemProxy: System Proxy
     tun: TUN

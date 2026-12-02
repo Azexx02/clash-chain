@@ -238,6 +238,27 @@ export const commands = {
     __TAURI_INVOKE<{ [key in string]: number | null }>('probe_node_delays', {
       nodes,
     }),
+  setExcludedRelayNodes: (excluded: string[]) =>
+    __TAURI_INVOKE<ChainSnapshotView_Serialize>('set_excluded_relay_nodes', {
+      excluded,
+    }),
+  setSubscriptionExcludedNodes: (excluded: string[]) =>
+    __TAURI_INVOKE<ChainSnapshotView_Serialize>(
+      'set_subscription_excluded_nodes',
+      { excluded },
+    ),
+  saveCustomProxyGroups: (groups: CustomProxyGroup_Deserialize[]) =>
+    __TAURI_INVOKE<ChainSnapshotView_Serialize>('save_custom_proxy_groups', {
+      groups,
+    }),
+  saveWorkbenchBoards: (
+    boards: WorkbenchBoard_Deserialize[],
+    exits: ChainExitConfig_Deserialize[],
+  ) =>
+    __TAURI_INVOKE<ChainSnapshotView_Serialize>('save_workbench_boards', {
+      boards,
+      exits,
+    }),
 }
 
 /* Types */
@@ -263,6 +284,7 @@ export type ChainExitConfig_Deserialize = {
   id: string
   displayName: string
   exitNode: NodeRef
+  boardId?: string
   directToExit?: DirectToExitPolicy
   paused?: boolean
   relayPool?: RelayPoolConfig_Deserialize
@@ -273,6 +295,7 @@ export type ChainExitConfig_Serialize = {
   id: string
   displayName: string
   exitNode: NodeRef
+  boardId: string
   directToExit: DirectToExitPolicy
   paused: boolean
   relayPool: RelayPoolConfig_Serialize
@@ -313,14 +336,22 @@ export type ChainWorkspaceConfig_Deserialize = {
   version?: number
   routing?: ClientRoutingConfig_Deserialize
   chainExits?: ChainExitConfig_Deserialize[]
+  boards?: WorkbenchBoard_Deserialize[]
   probe?: ProbeSettings_Deserialize
+  excludedRelayNodes?: string[]
+  subscriptionExcludedNodes?: string[]
+  customGroups?: CustomProxyGroup_Deserialize[]
 }
 
 export type ChainWorkspaceConfig_Serialize = {
   version: number
   routing: ClientRoutingConfig_Serialize
   chainExits: ChainExitConfig_Serialize[]
+  boards: WorkbenchBoard_Serialize[]
   probe: ProbeSettings_Serialize
+  excludedRelayNodes: string[]
+  subscriptionExcludedNodes: string[]
+  customGroups: CustomProxyGroup_Serialize[]
 }
 
 export type ClaimMatch =
@@ -332,6 +363,8 @@ export type ClaimMatch =
 export type ClaimTarget =
   | { kind: 'chainExit'; exit_id: string }
   | { kind: 'regularNode'; node: NodeRef }
+  | { kind: 'customGroup'; group_id: string }
+  | { kind: 'sourceGroup'; source_id: string; group_name: string }
 
 export type ClashInfo = ClashInfo_Serialize | ClashInfo_Deserialize
 
@@ -466,6 +499,36 @@ export type CoreFailure =
 export type CoreUpgradeReport = {
   /**  False when the managed core was already at the latest version. */
   upgraded: boolean
+}
+
+export type CustomProxyGroup =
+  | CustomProxyGroup_Serialize
+  | CustomProxyGroup_Deserialize
+
+export type CustomProxyGroupType =
+  | 'url_test'
+  | 'fallback'
+  | 'select'
+  | 'load_balance'
+
+export type CustomProxyGroup_Deserialize = {
+  id: string
+  name: string
+  groupType?: CustomProxyGroupType
+  members?: NodeRef[]
+  exitIds?: string[]
+  url?: string
+  interval?: number
+}
+
+export type CustomProxyGroup_Serialize = {
+  id: string
+  name: string
+  groupType: CustomProxyGroupType
+  members: NodeRef[]
+  exitIds: string[]
+  url: string
+  interval: number
 }
 
 export type DelayHistory = {
@@ -623,6 +686,32 @@ export type GlobalBypassWarning = {
   activeGlobalLabel: string
   bypassedClaimNames: string[]
 }
+
+export type GraphEndpoint = GraphEndpoint_Serialize | GraphEndpoint_Deserialize
+
+export type GraphEndpoint_Deserialize =
+  | { kind: 'local' }
+  | { kind: 'node'; node: NodeRef }
+  | { kind: 'subscription'; source_id: string; instance_id?: string | null }
+  | {
+      kind: 'group'
+      source_id: string
+      group_name: string
+      instance_id?: string | null
+    }
+  | { kind: 'exit' }
+
+export type GraphEndpoint_Serialize =
+  | { kind: 'local' }
+  | { kind: 'node'; node: NodeRef }
+  | { kind: 'subscription'; source_id: string; instance_id: string | null }
+  | {
+      kind: 'group'
+      source_id: string
+      group_name: string
+      instance_id: string | null
+    }
+  | { kind: 'exit' }
 
 export type GroupCapsuleSummary = {
   sourceId: string
@@ -926,6 +1015,7 @@ export type Layer2Engine = Layer2Engine_Serialize | Layer2Engine_Deserialize
 export type Layer2Engine_Deserialize = {
   type: 'builtin'
   cn_direct: boolean
+  cn_direct_rules?: string[] | null
   custom_direct?: string[]
   custom_reject?: string[]
 }
@@ -933,6 +1023,7 @@ export type Layer2Engine_Deserialize = {
 export type Layer2Engine_Serialize = {
   type: 'builtin'
   cn_direct: boolean
+  cn_direct_rules: string[] | null
   custom_direct: string[]
   custom_reject: string[]
 }
@@ -957,8 +1048,49 @@ export type LocalBackupFile = {
   content_length: number
 }
 
-export type ManualPathSpec = {
+export type ManualEdgePriority = 'backup' | 'priority'
+
+export type ManualGraphEdge =
+  | ManualGraphEdge_Serialize
+  | ManualGraphEdge_Deserialize
+
+export type ManualGraphEdge_Deserialize = {
+  id: string
+  from: GraphEndpoint_Deserialize
+  to: GraphEndpoint_Deserialize
+  sourceHandle?: string | null
+  targetHandle?: string | null
+  priority?: ManualEdgePriority
+}
+
+export type ManualGraphEdge_Serialize = {
+  id: string
+  from: GraphEndpoint_Serialize
+  to: GraphEndpoint_Serialize
+  sourceHandle: string | null
+  targetHandle: string | null
+  priority: ManualEdgePriority
+}
+
+export type ManualPathMode =
+  | 'exact'
+  | 'fixed_entry'
+  | 'fixed_exit'
+  | 'fixed_ends'
+  | 'fixed_segment'
+
+export type ManualPathSpec =
+  | ManualPathSpec_Serialize
+  | ManualPathSpec_Deserialize
+
+export type ManualPathSpec_Deserialize = {
   hops: NodeRef[]
+  mode?: ManualPathMode
+}
+
+export type ManualPathSpec_Serialize = {
+  hops: NodeRef[]
+  mode: ManualPathMode
 }
 
 export type ManualRouteConfig =
@@ -966,14 +1098,16 @@ export type ManualRouteConfig =
   | ManualRouteConfig_Deserialize
 
 export type ManualRouteConfig_Deserialize = {
-  primary?: ManualPathSpec | null
-  backups?: ManualPathSpec[]
+  primary?: ManualPathSpec_Deserialize | null
+  backups?: ManualPathSpec_Deserialize[]
+  edges?: ManualGraphEdge_Deserialize[]
   strictManualOnly?: boolean
 }
 
 export type ManualRouteConfig_Serialize = {
-  primary: ManualPathSpec | null
-  backups: ManualPathSpec[]
+  primary: ManualPathSpec_Serialize | null
+  backups: ManualPathSpec_Serialize[]
+  edges: ManualGraphEdge_Serialize[]
   strictManualOnly: boolean
 }
 
@@ -1081,6 +1215,7 @@ export type PathScanEntry_Deserialize = {
   bridgeBypass: boolean
   ttfbMs?: number | null
   throughputKbps?: number | null
+  throughputError?: string | null
   observedExitIp?: string | null
   score: number
 }
@@ -1097,6 +1232,7 @@ export type PathScanEntry_Serialize = {
   bridgeBypass: boolean
   ttfbMs: number | null
   throughputKbps: number | null
+  throughputError: string | null
   observedExitIp: string | null
   score: number
 }
@@ -1490,6 +1626,7 @@ export type RelayPoolConfig_Deserialize = {
   tier2Sources?: RelaySourceItem_Deserialize[]
   exclude?: string[]
   maxPerEntry?: number
+  maxHops?: number
 }
 
 export type RelayPoolConfig_Serialize = {
@@ -1498,6 +1635,7 @@ export type RelayPoolConfig_Serialize = {
   tier2Sources: RelaySourceItem_Serialize[]
   exclude: string[]
   maxPerEntry: number
+  maxHops: number
 }
 
 export type RelaySourceItem =
@@ -1511,8 +1649,15 @@ export type RelaySourceItem_Deserialize =
       source_id: string
       label: string
       exclude?: string[]
+      instance_id?: string | null
     }
-  | { kind: 'group'; source_id: string; group_name: string; exclude?: string[] }
+  | {
+      kind: 'group'
+      source_id: string
+      group_name: string
+      exclude?: string[]
+      instance_id?: string | null
+    }
 
 export type RelaySourceItem_Serialize =
   | { kind: 'node'; node: NodeRef }
@@ -1521,8 +1666,15 @@ export type RelaySourceItem_Serialize =
       source_id: string
       label: string
       exclude: string[]
+      instance_id: string | null
     }
-  | { kind: 'group'; source_id: string; group_name: string; exclude: string[] }
+  | {
+      kind: 'group'
+      source_id: string
+      group_name: string
+      exclude: string[]
+      instance_id: string | null
+    }
 
 export type RelayTierMode = 'unified' | 'split2_tier'
 
@@ -1563,6 +1715,23 @@ export type RuntimeLogs = { [key in string]: [string, string][] }
 export type SaveProxyPortsOutcome =
   | { status: 'saved' }
   | { status: 'conflict'; port: number; transport: ListenerTransport }
+
+export type ScanProgress = {
+  exitId: string
+  stage: ScanStage
+  completed: number
+  total: number
+  currentLabel: string
+  skippedUnreachableRelays: number
+}
+
+export type ScanStage =
+  | 'precheck'
+  | 'stage1'
+  | 'stage2'
+  | 'verify_ip'
+  | 'done'
+  | 'cancelled'
 
 /**  Why the Service was unavailable when the core fell back to Sidecar. */
 export type ServiceFallbackNotice =
@@ -1684,6 +1853,7 @@ export type VergeEventPayloads_Deserialize = {
   'verge://run-state-changed': RunStateView_Deserialize
   'verge://pending-failures-changed': null
   'chain://state-changed': null
+  'chain://scan-progress': ScanProgress
 }
 
 export type VergeEventPayloads_Serialize = {
@@ -1699,11 +1869,30 @@ export type VergeEventPayloads_Serialize = {
   'verge://run-state-changed': RunStateView_Serialize
   'verge://pending-failures-changed': null
   'chain://state-changed': null
+  'chain://scan-progress': ScanProgress
 }
 
 export type WebDavFile = {
   href: string
   last_modified: string
+}
+
+export type WorkbenchBoard =
+  | WorkbenchBoard_Serialize
+  | WorkbenchBoard_Deserialize
+
+export type WorkbenchBoard_Deserialize = {
+  id: string
+  name: string
+  relayPool?: RelayPoolConfig_Deserialize
+  sharedEdges?: ManualGraphEdge_Deserialize[]
+}
+
+export type WorkbenchBoard_Serialize = {
+  id: string
+  name: string
+  relayPool: RelayPoolConfig_Serialize
+  sharedEdges: ManualGraphEdge_Serialize[]
 }
 
 export type YamlMapping = { [key in string]: JsonValue }

@@ -4,11 +4,12 @@ import { useState } from 'react'
 import type {
   ChainExit,
   ClaimMatch,
-  ClaimTarget,
+  CustomProxyGroup,
   FailPolicy,
   Layer1Claim,
   NodeRef,
   ServicePackId,
+  SubscriptionSummary,
 } from '@/api/chain'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,6 +28,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { buildClaimTargetOptions } from '@/features/routing/claimTargetHelpers'
+import { useT } from '@/locales/messages'
 
 type MatchKind = ClaimMatch['type']
 
@@ -41,33 +44,11 @@ const SERVICE_PACKS: Array<{ id: ServicePackId; label: string }> = [
 
 interface ClaimFormDialogProps {
   chainExits: ChainExit[]
+  customGroups: CustomProxyGroup[]
+  subscriptions: SubscriptionSummary[]
+  excludedSet: Set<string>
   regularNodes: NodeRef[]
   onCreateClaim: (claim: Layer1Claim) => Promise<boolean>
-}
-
-interface TargetOption {
-  key: string
-  label: string
-  target: ClaimTarget
-}
-
-function buildTargetOptions(
-  chainExits: ChainExit[],
-  regularNodes: NodeRef[],
-): TargetOption[] {
-  const options: TargetOption[] = chainExits.map((exit) => ({
-    key: `exit:${exit.id}`,
-    label: `固定出口 · ${exit.displayName}`,
-    target: { kind: 'chainExit', exit_id: exit.id },
-  }))
-  for (const node of regularNodes) {
-    options.push({
-      key: `node:${node.sourceId}:${node.fingerprint}`,
-      label: `普通节点 · ${node.displayName}`,
-      target: { kind: 'regularNode', node },
-    })
-  }
-  return options
 }
 
 function buildMatchRule(
@@ -94,11 +75,22 @@ function buildMatchRule(
 
 export function ClaimFormDialog({
   chainExits,
+  customGroups,
+  subscriptions,
+  excludedSet,
   regularNodes,
   onCreateClaim,
 }: ClaimFormDialogProps) {
+  const t = useT()
   const [open, setOpen] = useState(false)
-  const targetOptions = buildTargetOptions(chainExits, regularNodes)
+  const targetOptions = buildClaimTargetOptions(
+    chainExits,
+    customGroups,
+    subscriptions,
+    excludedSet,
+    regularNodes,
+    t,
+  )
   const defaultTargetKey = targetOptions[0]?.key ?? ''
 
   const [name, setName] = useState('')
@@ -132,7 +124,7 @@ export function ClaimFormDialog({
     const label =
       name.trim() ||
       (matchKind === 'servicePack'
-        ? `服务包 ${servicePack}`
+        ? `${t.matchServicePack}${servicePack}`
         : `${matchKind}:${matchValue.trim()}`)
     const claim: Layer1Claim = {
       id: `claim_${Date.now().toString(36)}`,
@@ -141,7 +133,7 @@ export function ClaimFormDialog({
       matchRule,
       target: selectedTarget.target,
       failPolicy:
-        selectedTarget.target.kind === 'chainExit' ? failPolicy : 'fail_open',
+        selectedTarget.target.kind === 'regularNode' ? 'fail_open' : failPolicy,
     }
     setSaving(true)
     try {
@@ -165,30 +157,32 @@ export function ClaimFormDialog({
       <DialogTrigger asChild>
         <Button size="sm" disabled={targetOptions.length === 0}>
           <Plus className="h-3.5 w-3.5" />
-          <span>新增第 1 层强锁</span>
+          <span>{t.addClaimBtn}</span>
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>新增第 1 层强锁声明</DialogTitle>
-          <DialogDescription>
-            声明优先级最高，将在通用分流规则与内置引擎之前精确匹配并锁定出站。
-          </DialogDescription>
+          <DialogTitle>{t.addClaimTitle}</DialogTitle>
+          <DialogDescription>{t.addClaimDesc}</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-3 text-xs">
           <div className="flex flex-col gap-1">
-            <span className="font-medium text-foreground">规则名称</span>
+            <span className="font-medium text-foreground">
+              {t.claimNameLabel}
+            </span>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：公司开发环境 Claude 强锁"
+              placeholder={t.claimNamePlaceholder}
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1">
-              <span className="font-medium text-foreground">匹配维度</span>
+              <span className="font-medium text-foreground">
+                {t.claimMatchKindLabel}
+              </span>
               <Select
                 value={matchKind}
                 onValueChange={(v) => setMatchKind(v as MatchKind)}
@@ -197,17 +191,21 @@ export function ClaimFormDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="domain">域名 / 后缀</SelectItem>
-                  <SelectItem value="process">本地进程名</SelectItem>
-                  <SelectItem value="ip">IP / CIDR</SelectItem>
-                  <SelectItem value="servicePack">预设服务包</SelectItem>
+                  <SelectItem value="domain">{t.matchKindDomain}</SelectItem>
+                  <SelectItem value="process">{t.matchKindProcess}</SelectItem>
+                  <SelectItem value="ip">{t.matchKindIp}</SelectItem>
+                  <SelectItem value="servicePack">
+                    {t.matchKindServicePack}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
             <div className="flex flex-col gap-1">
               <span className="font-medium text-foreground">
-                {matchKind === 'servicePack' ? '选择服务包' : '匹配值'}
+                {matchKind === 'servicePack'
+                  ? t.claimSelectPackLabel
+                  : t.claimMatchValueLabel}
               </span>
               {matchKind === 'servicePack' ? (
                 <Select
@@ -242,10 +240,12 @@ export function ClaimFormDialog({
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="font-medium text-foreground">目标出站</span>
+            <span className="font-medium text-foreground">
+              {t.claimTargetLabel}
+            </span>
             <Select value={effectiveKey} onValueChange={handleTargetChange}>
               <SelectTrigger>
-                <SelectValue placeholder="选择一个固定出口或节点" />
+                <SelectValue placeholder={t.claimTargetPlaceholder} />
               </SelectTrigger>
               <SelectContent>
                 {targetOptions.map((opt) => (
@@ -257,9 +257,11 @@ export function ClaimFormDialog({
             </Select>
           </div>
 
-          {selectedTarget?.target.kind === 'chainExit' && (
+          {selectedTarget?.target.kind !== 'regularNode' && (
             <div className="flex flex-col gap-1">
-              <span className="font-medium text-foreground">故障策略</span>
+              <span className="font-medium text-foreground">
+                {t.claimFailPolicyLabel}
+              </span>
               <Select
                 value={failPolicy}
                 onValueChange={(v) => setFailPolicy(v as FailPolicy)}
@@ -269,10 +271,10 @@ export function ClaimFormDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="fail_closed">
-                    Fail-Closed · 链路不可用时直接 REJECT 防泄漏
+                    {t.claimFailClosedOption}
                   </SelectItem>
                   <SelectItem value="fail_open">
-                    Fail-Open · 故障时允许继续向下游回落
+                    {t.claimFailOpenOption}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -285,7 +287,7 @@ export function ClaimFormDialog({
               onClick={() => setOpen(false)}
               disabled={saving}
             >
-              取消
+              {t.cancelBtn}
             </Button>
             <Button
               disabled={!canSubmit || saving}
@@ -293,7 +295,7 @@ export function ClaimFormDialog({
                 void handleSubmit()
               }}
             >
-              {saving ? '保存中…' : '保存声明'}
+              {saving ? t.savingBtn : t.saveClaimBtn}
             </Button>
           </div>
         </div>

@@ -1,25 +1,41 @@
 import { describe, expect, it } from 'vitest'
 
-import type { ChainExit, NodeRef, RelaySourceItem } from '@/api/chain'
+import type {
+  ChainExit,
+  ExitTelemetry,
+  NodeRef,
+  RelaySourceItem,
+  SubscriptionSummary,
+} from '@/api/chain'
+import { isValidDagConnection } from '@/features/chain-workbench/dagMutations'
+import {
+  computeSwimlaneBounds,
+  resolveZoneFromFlowX,
+} from '@/features/chain-workbench/dnd'
 import { buildWorkbenchEdges } from '@/features/chain-workbench/edges'
 import {
-  LOCAL_DIRECT_NODE_ID,
+  SWIMLANE_COL_WIDTH,
   SWIMLANE_COL_X,
+  SWIMLANE_NODE_HEIGHT,
   computeSwimlaneLayout,
-  exitCanvasNodeId,
-  isValidDagConnection,
-  relayCanvasNodeId,
 } from '@/features/chain-workbench/layout'
 import {
   addRelaySourceToExit,
-  connectManualDagEdge,
+  connectGraphEdge,
   createDefaultChainExit,
-  promoteManualRoute,
-  removeManualRoute,
-  removeRelaySourceFromExit,
-  toggleNodeExcludedInCapsule,
-  updateRelaySourceExclude,
+  removeGraphEdges,
+  removeMemberFromBoardPackage,
+  setGraphEdgesPriority,
 } from '@/features/chain-workbench/mutations'
+import {
+  LOCAL_DIRECT_NODE_ID,
+  capsuleExpandKey,
+  exitCanvasNodeId,
+  packageMemberNodeId,
+  relayCanvasNodeId,
+  relaySourceKey,
+  resolvePackageMembers,
+} from '@/features/chain-workbench/swimlaneItems'
 
 const NODE_EXIT: NodeRef = {
   sourceId: 'sub_us',
@@ -27,192 +43,299 @@ const NODE_EXIT: NodeRef = {
   displayName: 'US-Static-01',
   entryDomain: 'us-exit.example.com',
 }
-
+const NODE_EXIT_2: NodeRef = {
+  sourceId: 'sub_jp',
+  fingerprint: 'fp_jp_exit_02',
+  displayName: 'JP-Home-02',
+  entryDomain: 'jp-exit.example.com',
+}
 const NODE_T1: NodeRef = {
   sourceId: 'sub_hk',
   fingerprint: 'fp_hk_relay_01',
   displayName: 'HK-BGP-01',
   entryDomain: 'hk1.relay.example.com',
 }
-
 const NODE_T2: NodeRef = {
   sourceId: 'sub_sg',
   fingerprint: 'fp_sg_relay_02',
   displayName: 'SG-Transit-02',
   entryDomain: 'sg2.relay.example.com',
 }
-
-const NODE_SAME_ENTRY: NodeRef = {
+const NODE_SAME_SUB_2: NodeRef = {
   sourceId: 'sub_hk',
-  fingerprint: 'fp_hk_relay_99',
-  displayName: 'HK-BGP-Duplicate',
-  entryDomain: 'hk1.relay.example.com',
+  fingerprint: 'fp_hk_relay_02',
+  displayName: 'HK-BGP-02',
+  entryDomain: 'hk2.relay.example.com',
 }
+
+const SUBS: SubscriptionSummary[] = [
+  {
+    sourceId: 'sub_hk',
+    label: 'HK Pool',
+    nodes: [NODE_T1, NODE_SAME_SUB_2],
+    groups: [
+      {
+        sourceId: 'sub_hk',
+        groupName: 'HK-Group',
+        memberFingerprints: [NODE_T1.fingerprint, NODE_SAME_SUB_2.fingerprint],
+      },
+    ],
+    warnings: [],
+  },
+  {
+    sourceId: 'sub_sg',
+    label: 'SG Pool',
+    nodes: [NODE_T2],
+    groups: [],
+    warnings: [],
+  },
+]
 
 function makeBaseExit(): ChainExit {
   return createDefaultChainExit(NODE_EXIT, [])
 }
 
-describe('chain-workbench swimlane layout & DAG rules', () => {
-  it('computes deterministic 2-column and 3-column coordinates', () => {
-    const t1Item: RelaySourceItem = { kind: 'node', node: NODE_T1 }
-    const t2Item: RelaySourceItem = { kind: 'node', node: NODE_T2 }
-    let exit = addRelaySourceToExit(makeBaseExit(), 1, t1Item)
-    exit = {
-      ...exit,
-      relayPool: { ...exit.relayPool, tierMode: 'split2_tier' },
-    }
-    exit = addRelaySourceToExit(exit, 2, t2Item)
+function wire(
+  exit: ChainExit,
+  source: string,
+  target: string,
+  priority: 'backup' | 'priority' = 'backup',
+  sourceHandle = 'right',
+  targetHandle = 'left',
+): ChainExit {
+  return connectGraphEdge(
+    exit,
+    { source, target, sourceHandle, targetHandle },
+    [exit],
+    SUBS,
+    priority,
+  )
+}
 
-    const nodesUnified = computeSwimlaneLayout([exit], exit.id, 'unified')
+describe('chain-workbench layout, packages, priority edges & boards', () => {
+  it('provides 120px column channels, omits local outer box, and centers Local entry', () => {
     expect(
-      nodesUnified.find((n) => n.id === LOCAL_DIRECT_NODE_ID)?.position,
-    ).toEqual({
-      x: SWIMLANE_COL_X.local,
-      y: 24,
-    })
+      SWIMLANE_COL_X.tier1 - (SWIMLANE_COL_X.local + SWIMLANE_COL_WIDTH),
+    ).toBe(120)
     expect(
-      nodesUnified.find((n) => n.id === relayCanvasNodeId(1, t1Item))?.position,
-    ).toEqual({
-      x: SWIMLANE_COL_X.tier1,
-      y: 24,
-    })
-    expect(
-      nodesUnified.find((n) => n.id === exitCanvasNodeId(exit.id))?.position,
-    ).toEqual({
-      x: SWIMLANE_COL_X.exitUnified,
-      y: 24,
-    })
-
-    const nodesSplit = computeSwimlaneLayout([exit], exit.id, 'split2_tier')
-    expect(
-      nodesSplit.find((n) => n.id === relayCanvasNodeId(1, t1Item))?.position.x,
-    ).toBe(SWIMLANE_COL_X.tier1)
-    expect(
-      nodesSplit.find((n) => n.id === relayCanvasNodeId(2, t2Item))?.position.x,
-    ).toBe(SWIMLANE_COL_X.tier2)
-    expect(
-      nodesSplit.find((n) => n.id === exitCanvasNodeId(exit.id))?.position.x,
-    ).toBe(SWIMLANE_COL_X.exitSplit)
-  })
-
-  it('enforces strictly forward DAG edges and rejects loops or shared entries', () => {
-    const t1Item: RelaySourceItem = { kind: 'node', node: NODE_T1 }
-    const t2Item: RelaySourceItem = { kind: 'node', node: NODE_T2 }
-    const sameEntryItem: RelaySourceItem = {
-      kind: 'node',
-      node: NODE_SAME_ENTRY,
-    }
-    const groupItem: RelaySourceItem = {
-      kind: 'group',
-      source_id: 'sub_hk',
-      group_name: 'HK-Pool',
-      exclude: [],
-    }
+      SWIMLANE_COL_X.exitUnified - (SWIMLANE_COL_X.tier1 + SWIMLANE_COL_WIDTH),
+    ).toBe(120)
 
     let exit = makeBaseExit()
-    exit = {
-      ...exit,
-      relayPool: { ...exit.relayPool, tierMode: 'split2_tier' },
+    for (let i = 0; i < 3; i += 1) {
+      exit = addRelaySourceToExit(exit, 1, {
+        kind: 'node',
+        node: {
+          sourceId: 'sub_hk',
+          fingerprint: `fp_${i}`,
+          displayName: `Relay-${i}`,
+          entryDomain: `r${i}.example.com`,
+        },
+      })
     }
-    exit = addRelaySourceToExit(exit, 1, t1Item)
-    exit = addRelaySourceToExit(exit, 1, groupItem)
-    exit = addRelaySourceToExit(exit, 2, t2Item)
-    exit = addRelaySourceToExit(exit, 2, sameEntryItem)
-
-    const t1Id = relayCanvasNodeId(1, t1Item)
-    const t2Id = relayCanvasNodeId(2, t2Item)
-    const sameId = relayCanvasNodeId(2, sameEntryItem)
-    const groupId = relayCanvasNodeId(1, groupItem)
-    const exitId = exitCanvasNodeId(exit.id)
-
-    expect(isValidDagConnection(LOCAL_DIRECT_NODE_ID, exitId, exit)).toBe(true)
-    expect(isValidDagConnection(t1Id, t2Id, exit)).toBe(true)
-    expect(isValidDagConnection(t2Id, exitId, exit)).toBe(true)
-
-    expect(isValidDagConnection(exitId, t1Id, exit)).toBe(false)
-    expect(isValidDagConnection(t2Id, t1Id, exit)).toBe(false)
-    expect(isValidDagConnection(t1Id, t1Id, exit)).toBe(false)
-    expect(isValidDagConnection(t1Id, sameId, exit)).toBe(false)
-    expect(isValidDagConnection(groupId, exitId, exit)).toBe(false)
-  })
-
-  it('supports 0-hop, 2-hop upgrade, promote/remove and Auto vs Manual edges', () => {
-    const t1Item: RelaySourceItem = { kind: 'node', node: NODE_T1 }
-    const t2Item: RelaySourceItem = { kind: 'node', node: NODE_T2 }
-    let exit = makeBaseExit()
-    exit = {
-      ...exit,
-      relayPool: { ...exit.relayPool, tierMode: 'split2_tier' },
-    }
-    exit = addRelaySourceToExit(exit, 1, t1Item)
-    exit = addRelaySourceToExit(exit, 2, t2Item)
-
-    const autoEdges = buildWorkbenchEdges([exit], exit.id, {})
-    expect(autoEdges).toHaveLength(1)
-    expect(autoEdges[0]?.data?.variant).toBe('auto')
-    expect(autoEdges[0]?.animated).toBe(true)
-
-    const t1Id = relayCanvasNodeId(1, t1Item)
-    const t2Id = relayCanvasNodeId(2, t2Item)
-    const exitId = exitCanvasNodeId(exit.id)
-
-    exit = connectManualDagEdge(exit, t2Id, exitId)
-    exit = connectManualDagEdge(exit, t1Id, t2Id)
-    expect(exit.manualRoute.primary?.hops).toHaveLength(2)
-
-    exit = connectManualDagEdge(exit, LOCAL_DIRECT_NODE_ID, exitId)
-    expect(exit.manualRoute.backups).toHaveLength(1)
-    expect(exit.manualRoute.backups[0]?.hops).toHaveLength(0)
-
-    const manualEdges = buildWorkbenchEdges([exit], exit.id, {})
     expect(
-      manualEdges.filter((e) => e.data?.variant === 'primary'),
-    ).toHaveLength(2)
-    expect(
-      manualEdges.filter((e) => e.data?.variant === 'backup'),
-    ).toHaveLength(1)
-
-    exit = promoteManualRoute(exit, 'backup:0')
-    expect(exit.manualRoute.primary?.hops).toHaveLength(0)
-
-    exit = removeManualRoute(exit, 'primary')
-    expect(exit.manualRoute.primary?.hops).toHaveLength(2)
-
-    exit = removeRelaySourceFromExit(
-      exit,
-      1,
-      `node:${NODE_T1.sourceId}:${NODE_T1.fingerprint}`,
+      computeSwimlaneBounds([exit], exit.relayPool).map((c) => c.key),
+    ).toEqual(['relay1', 'exit'])
+    const { nodes, columnHeight } = computeSwimlaneLayout(
+      [exit],
+      exit.id,
+      exit.relayPool,
+      [],
     )
-    expect(exit.manualRoute.primary).toBeNull()
+    const local = nodes.find((n) => n.id === LOCAL_DIRECT_NODE_ID)
+    expect(local?.position.y).toBe(
+      Math.round((columnHeight - SWIMLANE_NODE_HEIGHT) / 2),
+    )
+    expect(resolveZoneFromFlowX(SWIMLANE_COL_X.tier1 + 20, false)).toBe(
+      'relay1',
+    )
+    expect(resolveZoneFromFlowX(SWIMLANE_COL_X.exitUnified + 20, false)).toBe(
+      'exit',
+    )
   })
 
-  it('defaults directToExit to candidate and supports fp exclusion updates', () => {
-    let exit = makeBaseExit()
-    expect(exit.directToExit).toBe('candidate')
+  it('supports priority/backup manual edges, toggle priority, and arrows/animation', () => {
+    const itemA: RelaySourceItem = { kind: 'node', node: NODE_T1 }
+    const itemB: RelaySourceItem = { kind: 'node', node: NODE_T2 }
+    let exit = addRelaySourceToExit(
+      addRelaySourceToExit(makeBaseExit(), 1, itemA),
+      1,
+      itemB,
+    )
+    const idA = relayCanvasNodeId(1, itemA)
+    const idB = relayCanvasNodeId(1, itemB)
 
-    const subItem: RelaySourceItem = {
+    exit = wire(exit, idA, idB, 'backup', 'bottom', 'top')
+    exit = wire(exit, LOCAL_DIRECT_NODE_ID, idA, 'priority')
+    expect(exit.manualRoute.edges[0]?.priority).toBe('backup')
+    expect(exit.manualRoute.edges[1]?.priority).toBe('priority')
+
+    const telemetry: ExitTelemetry = {
+      exitId: exit.id,
+      state: { kind: 'manualRunning', active_path_obj: 'p1', degraded: false },
+      activePathId: 'p1',
+      activePathObj: null,
+      activeOrigin: 'manual_primary',
+      activeHops: [NODE_T1.displayName, NODE_T2.displayName],
+      baselineExitIp: null,
+      observedExitIp: null,
+      lastRttMs: 38,
+      lastThroughputKbps: null,
+      shortlist: [],
+      consecutiveFailures: 0,
+      brokenPaths: [],
+      lastCheckTs: null,
+      activeTimeSlot: null,
+      bottleneckHint: null,
+      message: null,
+    }
+
+    const rendered = buildWorkbenchEdges(
+      [exit],
+      exit.id,
+      exit.relayPool,
+      telemetry,
+      SUBS,
+      new Set(),
+    )
+    expect(rendered).toHaveLength(3)
+    expect(rendered.every((e) => Boolean(e.markerEnd))).toBe(true)
+    const prioEdge = rendered.find((e) => e.source === LOCAL_DIRECT_NODE_ID)
+    expect(prioEdge?.data?.priority).toBe('priority')
+    expect(prioEdge?.data?.isActiveRoute).toBe(true)
+    expect(prioEdge?.data?.label).toBe('★ 优先')
+
+    const autoTail = rendered.find((e) => e.source === idB)
+    expect(autoTail?.data?.variant).toBe('auto')
+    expect(autoTail?.data?.category).toBe('auto')
+    expect(autoTail?.data?.isActiveRoute).toBe(true)
+
+    const toggled = setGraphEdgesPriority(
+      exit,
+      prioEdge?.data?.edgeIds ?? [],
+      'backup',
+    )
+    expect(toggled.manualRoute.edges[1]?.priority).toBe('backup')
+  })
+
+  it('emits backdrop container, deletes child from package only, and prevents horizontal self-loop', () => {
+    const pkgItem: RelaySourceItem = {
       kind: 'subscription',
       source_id: 'sub_hk',
-      label: 'HK-Sub',
+      label: 'HK Pool',
       exclude: [],
+      instance_id: null,
     }
-    exit = addRelaySourceToExit(exit, 1, subItem)
-    exit = toggleNodeExcludedInCapsule(
-      exit,
+    let exit = addRelaySourceToExit(makeBaseExit(), 1, pkgItem)
+    const pkgKey = relaySourceKey(pkgItem)
+    const pkgNodeId = relayCanvasNodeId(1, pkgItem)
+    const expKey = capsuleExpandKey(1, pkgKey)
+    const expanded = new Set([expKey])
+    const childA = packageMemberNodeId(1, pkgKey, NODE_T1)
+    const childB = packageMemberNodeId(1, pkgKey, NODE_SAME_SUB_2)
+
+    const { nodes } = computeSwimlaneLayout(
+      [exit],
+      exit.id,
+      exit.relayPool,
+      SUBS,
+      {},
+      expanded,
+    )
+    expect(
+      nodes.some((n) => n.type === 'packageGroup' && n.zIndex === -10),
+    ).toBe(true)
+    expect(
+      isValidDagConnection(
+        {
+          source: childA,
+          target: childB,
+          sourceHandle: 'right',
+          targetHandle: 'left',
+        },
+        exit,
+        [exit],
+        SUBS,
+      ),
+    ).toBe(false)
+
+    exit = wire(exit, LOCAL_DIRECT_NODE_ID, childA)
+    exit = wire(exit, LOCAL_DIRECT_NODE_ID, childB)
+    const collapsed = buildWorkbenchEdges(
+      [exit],
+      exit.id,
+      exit.relayPool,
+      null,
+      SUBS,
+      new Set(),
+    )
+    expect(collapsed).toHaveLength(1)
+    expect(collapsed[0]?.target).toBe(pkgNodeId)
+    expect(collapsed[0]?.data?.edgeIds).toHaveLength(2)
+
+    // Telemetry with two collapsed hops from same package must not emit pkgNodeId -> pkgNodeId self-loop.
+    const telemetry: ExitTelemetry = {
+      exitId: exit.id,
+      state: { kind: 'autoSteady', active_path_obj: 'p2' },
+      activePathId: 'p2',
+      activePathObj: null,
+      activeOrigin: 'auto2_hop',
+      activeHops: [NODE_T1.displayName, NODE_SAME_SUB_2.displayName],
+      baselineExitIp: null,
+      observedExitIp: null,
+      lastRttMs: 50,
+      lastThroughputKbps: null,
+      shortlist: [],
+      consecutiveFailures: 0,
+      brokenPaths: [],
+      lastCheckTs: null,
+      activeTimeSlot: null,
+      bottleneckHint: null,
+      message: null,
+    }
+    const noSelfLoop = buildWorkbenchEdges(
+      [exit],
+      exit.id,
+      exit.relayPool,
+      telemetry,
+      SUBS,
+      new Set(),
+    )
+    expect(noSelfLoop.every((e) => e.source !== e.target)).toBe(true)
+
+    const removed = removeMemberFromBoardPackage(
+      exit.relayPool,
+      [],
+      [exit],
       1,
-      'sub:sub_hk',
+      pkgKey,
       NODE_T1.fingerprint,
     )
-    expect(exit.relayPool.tier1Sources[0]).toMatchObject({
-      kind: 'subscription',
-      exclude: [`fp:${NODE_T1.fingerprint}`],
-    })
+    const updatedItem = removed.nextPool.tier1Sources[0]
+    expect(
+      updatedItem ? resolvePackageMembers(updatedItem, SUBS, [], null) : [],
+    ).toEqual([NODE_SAME_SUB_2])
+    expect(removed.nextExits[0]?.manualRoute.edges).toHaveLength(1)
+    expect(SUBS[0]?.nodes).toHaveLength(2)
+  })
 
-    exit = updateRelaySourceExclude(exit, 1, 'sub:sub_hk', [])
-    expect(exit.relayPool.tier1Sources[0]).toMatchObject({
-      kind: 'subscription',
-      exclude: [],
-    })
+  it('scopes edges per exit within same board and removes bundled edges cleanly', () => {
+    const exit1 = makeBaseExit()
+    const exit2 = createDefaultChainExit(NODE_EXIT_2, [exit1])
+    const wired = wire(exit1, LOCAL_DIRECT_NODE_ID, exitCanvasNodeId(exit1.id))
+    const edges = buildWorkbenchEdges(
+      [wired, exit2],
+      exit2.id,
+      wired.relayPool,
+      null,
+      SUBS,
+      new Set(),
+    )
+    expect(edges).toHaveLength(1)
+    expect(edges[0]?.target).toBe(exitCanvasNodeId(exit2.id))
+    const cleaned = removeGraphEdges(wired, [
+      wired.manualRoute.edges[0]?.id ?? '',
+    ])
+    expect(cleaned.manualRoute.edges).toHaveLength(0)
   })
 })

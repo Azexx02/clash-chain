@@ -1,81 +1,54 @@
-import type { DropZone } from '@/features/chain-workbench/dnd'
+import { ViewportPortal } from '@xyflow/react'
+
+import type { ChainExit, RelayPoolConfig } from '@/api/chain'
+import {
+  type DropZone,
+  computeSwimlaneBounds,
+} from '@/features/chain-workbench/dnd'
 import { cn } from '@/lib/utils'
+import { useT } from '@/locales/messages'
+
+interface DropZoneOverlayProps {
+  dragZone: DropZone | null
+  boardExits: ChainExit[]
+  relayPool: RelayPoolConfig
+  minHeight?: number
+}
 
 export function DropZoneOverlay({
   dragZone,
-  hasExits,
-  splitMode,
-}: {
-  dragZone: DropZone | null
-  hasExits: boolean
-  splitMode: boolean
-}) {
-  if (dragZone === null) {
-    return null
-  }
+  boardExits,
+  relayPool,
+  minHeight = 180,
+}: DropZoneOverlayProps) {
+  const t = useT()
+  const columns = computeSwimlaneBounds(boardExits, relayPool, minHeight, t)
+
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 grid grid-cols-12 gap-2 bg-background/40 p-3">
-      {!hasExits ? (
-        <div className="col-span-12 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-primary/10 text-xs font-medium text-primary">
-          松开以创建首个固定出口（仅物理节点）
-        </div>
-      ) : splitMode ? (
-        <>
-          <div
-            className={cn(
-              'col-span-5 flex items-end justify-center rounded-lg border-2 border-dashed p-3 text-xs font-medium',
-              dragZone === 'relay1'
-                ? 'border-primary bg-primary/10 text-primary'
-                : 'border-border/50 text-muted-foreground',
-            )}
-          >
-            1级中继区
-          </div>
-          <div
-            className={cn(
-              'col-span-3 flex items-end justify-center rounded-lg border-2 border-dashed p-3 text-xs font-medium',
-              dragZone === 'relay2'
-                ? 'border-primary bg-primary/10 text-primary'
-                : 'border-border/50 text-muted-foreground',
-            )}
-          >
-            2级中继区
-          </div>
-          <div
-            className={cn(
-              'col-span-4 flex items-end justify-center rounded-lg border-2 border-dashed p-3 text-xs font-medium',
-              dragZone === 'exit'
-                ? 'border-primary bg-primary/10 text-primary'
-                : 'border-border/50 text-muted-foreground',
-            )}
-          >
-            固定出口区
-          </div>
-        </>
-      ) : (
-        <>
-          <div
-            className={cn(
-              'col-span-7 flex items-end justify-center rounded-lg border-2 border-dashed p-3 text-xs font-medium',
-              dragZone === 'relay1'
-                ? 'border-primary bg-primary/10 text-primary'
-                : 'border-border/50 text-muted-foreground',
-            )}
-          >
-            中继池区域
-          </div>
-          <div
-            className={cn(
-              'col-span-5 flex items-end justify-center rounded-lg border-2 border-dashed p-3 text-xs font-medium',
-              dragZone === 'exit'
-                ? 'border-primary bg-primary/10 text-primary'
-                : 'border-border/50 text-muted-foreground',
-            )}
-          >
-            固定出口区
-          </div>
-        </>
-      )}
-    </div>
+    <ViewportPortal>
+      <div className="pointer-events-none">
+        {columns.map((col) => {
+          const active = dragZone !== null && col.key === dragZone
+          return (
+            <div
+              key={col.key}
+              style={{
+                transform: `translate(${col.x}px, ${col.y}px)`,
+                width: col.width,
+                height: col.height,
+              }}
+              className={cn(
+                'absolute top-0 left-0 flex items-end justify-center rounded-xl border border-dashed pb-2 transition-colors',
+                active
+                  ? 'border-primary bg-primary/10 text-primary'
+                  : 'border-border/60 bg-muted/20 text-muted-foreground/70',
+              )}
+            >
+              <span className="text-[11px] font-medium">{col.title}</span>
+            </div>
+          )
+        })}
+      </div>
+    </ViewportPortal>
   )
 }

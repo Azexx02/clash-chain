@@ -14,6 +14,7 @@ import { Switch } from '@/components/ui/switch'
 import { ExitStatusCard } from '@/features/home/ExitStatusCard'
 import { RegularNodeTile } from '@/features/home/RegularNodeTile'
 import { cn } from '@/lib/utils'
+import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTelemetryStore } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
@@ -35,6 +36,7 @@ function isSameOutbound(a: OutboundTarget, b: OutboundTarget): boolean {
 }
 
 export function HomeFeature() {
+  const t = useT()
   const routing = useRoutingStore((s) => s.routing)
   const verge = useRoutingStore((s) => s.verge)
   const runtimeState = useRoutingStore((s) => s.runtimeState)
@@ -45,6 +47,9 @@ export function HomeFeature() {
 
   const chainExits = useTopologyStore((s) => s.chainExits)
   const subscriptions = useTopologyStore((s) => s.subscriptions)
+  const subscriptionExcludedNodes = useTopologyStore(
+    (s) => s.subscriptionExcludedNodes,
+  )
   const batchTesting = useTelemetryStore((s) => s.batchTesting)
   const probeError = useTelemetryStore((s) => s.probeError)
   const probeNodes = useTelemetryStore((s) => s.probeNodes)
@@ -57,9 +62,11 @@ export function HomeFeature() {
   const currentTarget = isGlobal
     ? routing.globalOutbound
     : routing.defaultOutbound
+  const excludedSet = new Set(subscriptionExcludedNodes)
   const regularNodes: Array<{ label: string; node: NodeRef }> = []
   for (const sub of subscriptions) {
     for (const node of sub.nodes) {
+      if (excludedSet.has(`${node.sourceId}:${node.fingerprint}`)) continue
       regularNodes.push({ label: sub.label, node })
     }
   }
@@ -69,11 +76,14 @@ export function HomeFeature() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold text-foreground">
-            默认出站与路由模式
+            {t.homeTitle}
           </h1>
           <p className="text-xs text-muted-foreground">
-            严格固定对外出口 IP · 混合端口 {clashInfo?.mixed_port ?? 7897} ·{' '}
-            {routing.layer1Claims.filter((c) => c.enabled).length} 条第 1 层强锁
+            {t.homeDescPrefix}
+            {clashInfo?.mixed_port ?? 7897}
+            {t.homeDescMid}
+            {routing.layer1Claims.filter((c) => c.enabled).length}
+            {t.homeDescClaimsSuffix}
           </p>
         </div>
 
@@ -86,7 +96,7 @@ export function HomeFeature() {
             }}
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>规则模式</span>
+            <span>{t.ruleMode}</span>
           </Button>
           <Button
             size="sm"
@@ -96,7 +106,7 @@ export function HomeFeature() {
             }}
           >
             <Globe className="h-3.5 w-3.5" />
-            <span>全局模式</span>
+            <span>{t.globalMode}</span>
           </Button>
         </div>
       </div>
@@ -105,10 +115,8 @@ export function HomeFeature() {
         <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
             <div>
-              <CardTitle>系统代理</CardTitle>
-              <CardDescription>
-                接管常规浏览器与桌面客户端 HTTP/SOCKS 流量
-              </CardDescription>
+              <CardTitle>{t.sysProxyTitle}</CardTitle>
+              <CardDescription>{t.sysProxyDesc}</CardDescription>
             </div>
             <Switch
               checked={verge?.enable_system_proxy === true}
@@ -122,11 +130,9 @@ export function HomeFeature() {
         <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
             <div>
-              <CardTitle>TUN 虚拟网卡</CardTitle>
+              <CardTitle>{t.tunTitle}</CardTitle>
               <CardDescription>
-                {runtimeState?.tunCapable
-                  ? '内核具备 TUN 权限，可接管非代理敏感进程'
-                  : '当前以普通侧车模式运行，TUN 需管理员或服务模式'}
+                {runtimeState?.tunCapable ? t.tunReadyDesc : t.tunNeedAdminDesc}
               </CardDescription>
             </div>
             <Switch
@@ -144,20 +150,20 @@ export function HomeFeature() {
           <div className="flex items-center gap-2">
             <Lock className="h-4 w-4 text-primary" />
             <h2 className="text-sm font-semibold text-foreground">
-              {isGlobal
-                ? '全局模式出站（GLOBAL）— 固定链式出口'
-                : '第 3 层默认出口 — 固定链式出口'}
+              {isGlobal ? t.homeGlobalL3Title : t.homeL3Title}
             </h2>
           </div>
-          <Badge variant="outline">共 {chainExits.length} 个固定出口</Badge>
+          <Badge variant="outline">
+            {t.homeExitCountPrefix}
+            {chainExits.length}
+            {t.homeExitCountSuffix}
+          </Badge>
         </div>
 
         {chainExits.length === 0 ? (
           <Card>
             <CardContent className="flex items-center justify-between p-5 text-xs text-muted-foreground">
-              <span>
-                尚未创建固定链式出口。请前往「链式工作台」将出口节点拖入出口区。
-              </span>
+              <span>{t.homeNoExitsTip}</span>
             </CardContent>
           </Card>
         ) : (
@@ -187,7 +193,7 @@ export function HomeFeature() {
           <div className="flex items-center gap-2">
             <Wifi className="h-4 w-4 text-muted-foreground" />
             <h2 className="text-sm font-semibold text-foreground">
-              常规节点与直连（与固定出口平权切换）
+              {t.homeRegularTitle}
             </h2>
           </div>
           <Button
@@ -203,13 +209,16 @@ export function HomeFeature() {
             ) : (
               <Gauge className="h-3.5 w-3.5" />
             )}
-            <span>{batchTesting ? '测速中…' : '一键测速'}</span>
+            <span>
+              {batchTesting ? t.homeBatchTesting : t.homeBatchDelayBtn}
+            </span>
           </Button>
         </div>
 
         {probeError && (
           <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-            测速失败：{probeError}
+            {t.homeProbeFailedPrefix}
+            {probeError}
           </div>
         )}
 
@@ -227,9 +236,9 @@ export function HomeFeature() {
             )}
           >
             <span className="font-medium text-foreground">
-              DIRECT（本地直连）
+              {t.homeDirectItemLabel}
             </span>
-            <Badge variant="secondary">内置</Badge>
+            <Badge variant="secondary">{t.homeBuiltinBadge}</Badge>
           </button>
 
           {regularNodes.map(({ label, node }) => {

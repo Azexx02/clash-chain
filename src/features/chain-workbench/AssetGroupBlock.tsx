@@ -1,5 +1,4 @@
 import {
-  Ban,
   ChevronDown,
   ChevronRight,
   FolderTree,
@@ -7,53 +6,53 @@ import {
   Plus,
   RotateCcw,
   Server,
+  Trash2,
 } from 'lucide-react'
 import { memo, useState } from 'react'
 
 import type {
-  ChainExit,
   GroupCapsuleSummary,
   NodeRef,
+  RelayPoolConfig,
   RelaySourceItem,
 } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { startAssetDrag } from '@/features/chain-workbench/dnd'
-import { isNodeExcludedByPatterns } from '@/features/chain-workbench/layout'
-import { findPlacedCapsule } from '@/features/chain-workbench/swimlaneItems'
+import { countPlacedBasePackage } from '@/features/chain-workbench/swimlaneItems'
 import { cn } from '@/lib/utils'
+import { useT } from '@/locales/messages'
 import { useNodeDelay } from '@/stores/telemetryStore'
 
 export const AssetNodeRow = memo(function AssetNodeRow({
   node,
   splitMode,
-  canAddRelay,
-  placedTier,
-  placedSourceKey,
-  excluded,
+  globallyRemoved,
   onAddRelay,
   onCreateExit,
-  onToggleExclude,
+  onToggleGlobalExclude,
 }: {
   node: NodeRef
   splitMode: boolean
-  canAddRelay: boolean
-  placedTier: 1 | 2 | null
-  placedSourceKey: string | null
-  excluded: boolean
+  globallyRemoved: boolean
   onAddRelay: (tier: 1 | 2, item: RelaySourceItem) => void
   onCreateExit: (node: NodeRef) => void
-  onToggleExclude: (tier: 1 | 2, sourceKey: string, fingerprint: string) => void
+  onToggleGlobalExclude: (
+    sourceId: string,
+    fingerprint: string,
+  ) => Promise<boolean>
 }) {
+  const t = useT()
   const delay = useNodeDelay(node.sourceId, node.fingerprint)
 
   return (
     <div
-      draggable
+      draggable={!globallyRemoved}
       onDragStart={(e) => startAssetDrag(e, { kind: 'node', node })}
       className={cn(
-        'flex cursor-grab items-center justify-between gap-1.5 rounded-md border bg-card px-2 py-1.5 text-xs active:cursor-grabbing',
-        excluded ? 'border-border/50 opacity-60' : 'border-border',
+        'flex items-center justify-between gap-1.5 rounded-md border bg-card px-2 py-1.5 text-xs',
+        !globallyRemoved && 'cursor-grab active:cursor-grabbing',
+        globallyRemoved ? 'border-border/50 opacity-60' : 'border-border',
       )}
     >
       <div className="min-w-0 flex-1">
@@ -62,7 +61,7 @@ export const AssetNodeRow = memo(function AssetNodeRow({
           <span
             className={cn(
               'truncate font-medium text-foreground',
-              excluded && 'line-through',
+              globallyRemoved && 'line-through',
             )}
           >
             {node.displayName}
@@ -78,7 +77,7 @@ export const AssetNodeRow = memo(function AssetNodeRow({
                     : 'text-warning-foreground dark:text-warning',
               )}
             >
-              {delay === null ? '超时' : `${delay}ms`}
+              {delay === null ? t.delayTimeout : `${delay}ms`}
             </span>
           )}
         </div>
@@ -87,51 +86,54 @@ export const AssetNodeRow = memo(function AssetNodeRow({
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
-        {placedTier !== null && placedSourceKey !== null && (
-          <Button
-            size="sm"
-            variant="ghost"
-            title={excluded ? '恢复入中继池' : '从该中继包排除'}
-            onClick={() =>
-              onToggleExclude(placedTier, placedSourceKey, node.fingerprint)
-            }
-          >
-            {excluded ? (
-              <RotateCcw className="h-3 w-3 text-primary" />
-            ) : (
-              <Ban className="h-3 w-3 text-muted-foreground hover:text-destructive" />
-            )}
-          </Button>
-        )}
         <Button
           size="sm"
           variant="ghost"
-          disabled={!canAddRelay}
-          title="加入中继泳道"
-          onClick={() => onAddRelay(1, { kind: 'node', node })}
+          title={
+            globallyRemoved ? t.assetRestoreToPoolTip : t.assetRemoveFromPoolTip
+          }
+          onClick={() => {
+            void onToggleGlobalExclude(node.sourceId, node.fingerprint)
+          }}
         >
-          <Plus className="h-3 w-3" />
-          <span>{splitMode ? '1级' : '中继'}</span>
+          {globallyRemoved ? (
+            <RotateCcw className="h-3 w-3 text-primary" />
+          ) : (
+            <Trash2 className="h-3 w-3 text-muted-foreground hover:text-destructive" />
+          )}
         </Button>
-        {splitMode && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!canAddRelay}
-            title="加入 2 级中继泳道"
-            onClick={() => onAddRelay(2, { kind: 'node', node })}
-          >
-            <span>2级</span>
-          </Button>
+
+        {!globallyRemoved && (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              title={t.assetAddRelayTip}
+              onClick={() => onAddRelay(1, { kind: 'node', node })}
+            >
+              <Plus className="h-3 w-3" />
+              <span>{splitMode ? t.assetTier1Short : t.assetRelayShort}</span>
+            </Button>
+            {splitMode && (
+              <Button
+                size="sm"
+                variant="ghost"
+                title={t.assetAddTier2Tip}
+                onClick={() => onAddRelay(2, { kind: 'node', node })}
+              >
+                <span>{t.assetTier2Short}</span>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              title={t.assetCreateExitTip}
+              onClick={() => onCreateExit(node)}
+            >
+              <Lock className="h-3 w-3" />
+            </Button>
+          </>
         )}
-        <Button
-          size="sm"
-          variant="outline"
-          title="创建为固定出口"
-          onClick={() => onCreateExit(node)}
-        >
-          <Lock className="h-3 w-3" />
-        </Button>
       </div>
     </div>
   )
@@ -141,27 +143,36 @@ export function GroupCapsuleBlock({
   group,
   memberNodes,
   splitMode,
-  canAddRelay,
-  selectedExit,
+  relayPool,
   forceExpanded,
   onAddRelay,
   onCreateExit,
-  onToggleExclude,
+  onToggleGlobalExclude,
 }: {
   group: GroupCapsuleSummary
   memberNodes: NodeRef[]
   splitMode: boolean
-  canAddRelay: boolean
-  selectedExit: ChainExit | null
+  relayPool: RelayPoolConfig
   forceExpanded: boolean
   onAddRelay: (tier: 1 | 2, item: RelaySourceItem) => void
   onCreateExit: (node: NodeRef) => void
-  onToggleExclude: (tier: 1 | 2, sourceKey: string, fingerprint: string) => void
+  onToggleGlobalExclude: (
+    sourceId: string,
+    fingerprint: string,
+  ) => Promise<boolean>
 }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const expanded = forceExpanded || open
   const groupKey = `group:${group.sourceId}:${group.groupName}`
-  const placed = findPlacedCapsule(selectedExit, groupKey)
+  const placed = countPlacedBasePackage(
+    relayPool,
+    group.sourceId,
+    group.groupName,
+  )
+  const limit = splitMode ? 1 : Math.max(1, relayPool.maxHops || 2)
+  const canAddTier1 = splitMode ? placed.tier1 < 1 : placed.total < limit
+  const canAddTier2 = splitMode && placed.tier2 < 1
 
   return (
     <div className="flex flex-col gap-1 rounded-md border border-primary/25 bg-primary/5 p-1.5 text-xs">
@@ -191,40 +202,48 @@ export function GroupCapsuleBlock({
             {group.groupName}
           </span>
           <Badge variant="outline">{memberNodes.length}</Badge>
-          {placed && <Badge variant="success">已入池</Badge>}
+          {placed.total > 0 && (
+            <Badge variant="success">
+              {placed.total > 1
+                ? `${t.assetPlacedCountPrefix}${placed.total}`
+                : t.assetPlacedBadge}
+            </Badge>
+          )}
         </button>
 
         <div className="flex shrink-0 items-center gap-0.5">
           <Button
             size="sm"
             variant="ghost"
-            disabled={!canAddRelay}
+            disabled={!canAddTier1}
             onClick={() =>
               onAddRelay(1, {
                 kind: 'group',
                 source_id: group.sourceId,
                 group_name: group.groupName,
                 exclude: [],
+                instance_id: null,
               })
             }
           >
-            {splitMode ? '+1级' : '+中继'}
+            {splitMode ? t.assetAddTier1Btn : t.assetAddRelayBtn}
           </Button>
           {splitMode && (
             <Button
               size="sm"
               variant="ghost"
-              disabled={!canAddRelay}
+              disabled={!canAddTier2}
               onClick={() =>
                 onAddRelay(2, {
                   kind: 'group',
                   source_id: group.sourceId,
                   group_name: group.groupName,
                   exclude: [],
+                  instance_id: null,
                 })
               }
             >
-              +2级
+              {t.assetAddTier2Btn}
             </Button>
           )}
         </div>
@@ -237,15 +256,10 @@ export function GroupCapsuleBlock({
               key={`${groupKey}:${node.fingerprint}`}
               node={node}
               splitMode={splitMode}
-              canAddRelay={canAddRelay}
-              placedTier={placed?.tier ?? null}
-              placedSourceKey={placed ? groupKey : null}
-              excluded={
-                placed ? isNodeExcludedByPatterns(node, placed.exclude) : false
-              }
+              globallyRemoved={false}
               onAddRelay={onAddRelay}
               onCreateExit={onCreateExit}
-              onToggleExclude={onToggleExclude}
+              onToggleGlobalExclude={onToggleGlobalExclude}
             />
           ))}
         </div>

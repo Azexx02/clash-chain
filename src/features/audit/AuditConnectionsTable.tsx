@@ -12,6 +12,7 @@ import type { ConnectionAuditItem } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatBytes } from '@/lib/utils'
+import { useT } from '@/locales/messages'
 
 const columnHelper = createColumnHelper<ConnectionAuditItem>()
 
@@ -24,18 +25,19 @@ export function AuditConnectionsTable({
   data,
   onQuickLock,
 }: AuditConnectionsTableProps) {
+  const t = useT()
   const parentRef = useRef<HTMLDivElement>(null)
 
   const columns = useMemo(
     () => [
       columnHelper.accessor('host', {
-        header: '进程 / 目标',
+        header: t.auditColProcessTarget,
         cell: (info) => {
           const item = info.row.original
           return (
             <div className="min-w-0">
               <p className="truncate font-medium text-foreground">
-                {item.process || '未知进程'} ·{' '}
+                {item.process || t.auditUnknownProcess} ·{' '}
                 {item.host || `${item.destinationIp}:${item.destinationPort}`}
               </p>
               <p className="truncate text-[11px] text-muted-foreground">
@@ -47,7 +49,7 @@ export function AuditConnectionsTable({
         },
       }),
       columnHelper.accessor('matchedLayer', {
-        header: '命中层级与规则',
+        header: t.auditColLayerRule,
         cell: (info) => {
           const item = info.row.original
           return (
@@ -63,7 +65,7 @@ export function AuditConnectionsTable({
         },
       }),
       columnHelper.accessor('outboundLabel', {
-        header: '出站与实测 IP',
+        header: t.auditColOutboundIp,
         cell: (info) => {
           const item = info.row.original
           return (
@@ -72,7 +74,7 @@ export function AuditConnectionsTable({
                 {item.outboundLabel}
               </p>
               <p className="font-mono text-[11px] text-muted-foreground">
-                {item.observedExitIp ?? '无固定 IP 标记'}
+                {item.observedExitIp ?? t.auditNoFixedIp}
               </p>
             </div>
           )
@@ -80,7 +82,7 @@ export function AuditConnectionsTable({
       }),
       columnHelper.display({
         id: 'traffic',
-        header: '上下行流量',
+        header: t.auditColTraffic,
         cell: (info) => {
           const item = info.row.original
           return (
@@ -92,7 +94,7 @@ export function AuditConnectionsTable({
       }),
       columnHelper.display({
         id: 'actions',
-        header: '一键强锁',
+        header: t.auditColActions,
         cell: (info) => {
           const item = info.row.original
           return (
@@ -104,7 +106,7 @@ export function AuditConnectionsTable({
                   onClick={() => onQuickLock('process', item.process)}
                 >
                   <Lock className="h-3 w-3" />
-                  <span>锁进程</span>
+                  <span>{t.auditLockProcess}</span>
                 </Button>
               )}
               {item.host && (
@@ -113,7 +115,7 @@ export function AuditConnectionsTable({
                   variant="ghost"
                   onClick={() => onQuickLock('domain', item.host)}
                 >
-                  <span>锁域名</span>
+                  <span>{t.auditLockDomain}</span>
                 </Button>
               )}
             </div>
@@ -121,7 +123,7 @@ export function AuditConnectionsTable({
         },
       }),
     ],
-    [onQuickLock],
+    [onQuickLock, t],
   )
 
   const table = useReactTable({
@@ -141,7 +143,7 @@ export function AuditConnectionsTable({
   if (rows.length === 0) {
     return (
       <p className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-        当前没有活跃连接，或筛选条件未匹配任何连接记录。
+        {t.auditNoConnections}
       </p>
     )
   }

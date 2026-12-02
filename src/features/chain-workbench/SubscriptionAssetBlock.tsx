@@ -8,9 +8,9 @@ import {
 import { useMemo, useState } from 'react'
 
 import type {
-  ChainExit,
   GroupCapsuleSummary,
   NodeRef,
+  RelayPoolConfig,
   RelaySourceItem,
   SubscriptionSummary,
 } from '@/api/chain'
@@ -21,45 +21,61 @@ import {
   GroupCapsuleBlock,
 } from '@/features/chain-workbench/AssetGroupBlock'
 import { startAssetDrag } from '@/features/chain-workbench/dnd'
-import { isNodeExcludedByPatterns } from '@/features/chain-workbench/layout'
-import { findPlacedCapsule } from '@/features/chain-workbench/swimlaneItems'
+import { countPlacedBasePackage } from '@/features/chain-workbench/swimlaneItems'
+import { useT } from '@/locales/messages'
 import { useTelemetryStore } from '@/stores/telemetryStore'
 
 interface SubscriptionAssetBlockProps {
   sub: SubscriptionSummary
   query: string
   defaultExpanded: boolean
-  selectedExit: ChainExit | null
+  relayPool: RelayPoolConfig
+  subExcludedSet: Set<string>
+  workbenchExcludedSet: Set<string>
   onAddRelay: (tier: 1 | 2, item: RelaySourceItem) => void
   onCreateExit: (node: NodeRef) => void
-  onToggleExclude: (tier: 1 | 2, sourceKey: string, fingerprint: string) => void
+  onToggleGlobalExclude: (
+    sourceId: string,
+    fingerprint: string,
+  ) => Promise<boolean>
 }
 
 export function SubscriptionAssetBlock({
   sub,
   query,
   defaultExpanded,
-  selectedExit,
+  relayPool,
+  subExcludedSet,
+  workbenchExcludedSet,
   onAddRelay,
   onCreateExit,
-  onToggleExclude,
+  onToggleGlobalExclude,
 }: SubscriptionAssetBlockProps) {
+  const t = useT()
   const [expanded, setExpanded] = useState(defaultExpanded)
   const [showMetaGroups, setShowMetaGroups] = useState(false)
+  const [showRemovedNodes, setShowRemovedNodes] = useState(false)
   const probeNodes = useTelemetryStore((s) => s.probeNodes)
   const batchTesting = useTelemetryStore((s) => s.batchTesting)
 
   const lower = query.trim().toLowerCase()
   const isExpanded = lower !== '' || expanded
-  const splitMode = selectedExit?.relayPool.tierMode === 'split2_tier'
-  const canAddRelay = selectedExit !== null
-  const subKey = `sub:${sub.sourceId}`
-  const placedSub = findPlacedCapsule(selectedExit, subKey)
+  const splitMode = relayPool.tierMode === 'split2_tier'
+  const placedSub = countPlacedBasePackage(relayPool, sub.sourceId)
+  const maxCopies = splitMode ? 1 : Math.max(1, relayPool.maxHops || 2)
+  const canAddSub = splitMode
+    ? placedSub.tier1 < 1
+    : placedSub.total < maxCopies
 
   const nodeByFp = useMemo(
     () => new Map(sub.nodes.map((n) => [n.fingerprint, n])),
     [sub.nodes],
   )
+
+  const isHiddenAnywhere = (n: NodeRef) => {
+    const tok = `${n.sourceId}:${n.fingerprint}`
+    return subExcludedSet.has(tok) || workbenchExcludedSet.has(tok)
+  }
 
   const { subsetGroups, metaGroups } = useMemo(() => {
     const subsets: GroupCapsuleSummary[] = []
@@ -83,21 +99,27 @@ export function SubscriptionAssetBlock({
     return { subsetGroups: subsets, metaGroups: metas }
   }, [sub.groups, sub.nodes.length, lower])
 
-  const filteredNodes = useMemo(
-    () =>
-      sub.nodes.filter((n) =>
-        lower === ''
-          ? true
-          : n.displayName.toLowerCase().includes(lower) ||
-            n.entryDomain.toLowerCase().includes(lower),
-      ),
-    [sub.nodes, lower],
-  )
+  const { activeNodes, removedNodes } = useMemo(() => {
+    const active: NodeRef[] = []
+    const removed: NodeRef[] = []
+    for (const n of sub.nodes) {
+      const tok = `${n.sourceId}:${n.fingerprint}`
+      if (subExcludedSet.has(tok)) continue
+      const matches =
+        lower === '' ||
+        n.displayName.toLowerCase().includes(lower) ||
+        n.entryDomain.toLowerCase().includes(lower)
+      if (!matches) continue
+      if (workbenchExcludedSet.has(tok)) removed.push(n)
+      else active.push(n)
+    }
+    return { activeNodes: active, removedNodes: removed }
+  }, [sub.nodes, subExcludedSet, workbenchExcludedSet, lower])
 
   const resolveMembers = (g: GroupCapsuleSummary): NodeRef[] =>
     g.memberFingerprints
       .map((fp) => nodeByFp.get(fp))
-      .filter((n): n is NodeRef => n !== undefined)
+      .filter((n): n is NodeRef => n !== undefined && !isHiddenAnywhere(n))
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-background/60 p-2.5">
@@ -126,18 +148,24 @@ export function SubscriptionAssetBlock({
           <span className="truncate text-xs font-semibold text-foreground">
             {sub.label}
           </span>
-          <Badge variant="outline">{sub.nodes.length}</Badge>
-          {placedSub && <Badge variant="success">已入池</Badge>}
+          <Badge variant="outline">{activeNodes.length}</Badge>
+          {placedSub.total > 0 && (
+            <Badge variant="success">
+              {placedSub.total > 1
+                ? `${t.assetPlacedCountPrefix}${placedSub.total}`
+                : t.assetPlacedBadge}
+            </Badge>
+          )}
         </button>
 
         <div className="flex shrink-0 items-center gap-1">
           <Button
             size="sm"
             variant="ghost"
-            disabled={batchTesting || sub.nodes.length === 0}
-            title="测速此订阅全部节点"
+            disabled={batchTesting || activeNodes.length === 0}
+            title={t.assetProbeSubTip}
             onClick={() => {
-              void probeNodes(sub.nodes)
+              void probeNodes(activeNodes)
             }}
           >
             {batchTesting ? (
@@ -149,17 +177,18 @@ export function SubscriptionAssetBlock({
           <Button
             size="sm"
             variant="outline"
-            disabled={!canAddRelay}
+            disabled={!canAddSub}
             onClick={() =>
               onAddRelay(1, {
                 kind: 'subscription',
                 source_id: sub.sourceId,
                 label: sub.label,
                 exclude: [],
+                instance_id: null,
               })
             }
           >
-            +整包
+            {t.assetAddPkgBtn}
           </Button>
         </div>
       </div>
@@ -172,12 +201,11 @@ export function SubscriptionAssetBlock({
               group={group}
               memberNodes={resolveMembers(group)}
               splitMode={splitMode}
-              canAddRelay={canAddRelay}
-              selectedExit={selectedExit}
+              relayPool={relayPool}
               forceExpanded={lower !== ''}
               onAddRelay={onAddRelay}
               onCreateExit={onCreateExit}
-              onToggleExclude={onToggleExclude}
+              onToggleGlobalExclude={onToggleGlobalExclude}
             />
           ))}
 
@@ -188,8 +216,8 @@ export function SubscriptionAssetBlock({
               className="self-start text-[11px] text-muted-foreground underline hover:text-foreground"
             >
               {showMetaGroups
-                ? '收起全量自动分组'
-                : `显示 ${metaGroups.length} 个全量自动分组`}
+                ? t.assetHideMetaGroups
+                : `${t.assetShowMetaPrefix}${metaGroups.length}${t.assetShowMetaSuffix}`}
             </button>
           )}
 
@@ -200,35 +228,53 @@ export function SubscriptionAssetBlock({
                 group={group}
                 memberNodes={resolveMembers(group)}
                 splitMode={splitMode}
-                canAddRelay={canAddRelay}
-                selectedExit={selectedExit}
+                relayPool={relayPool}
                 forceExpanded={false}
                 onAddRelay={onAddRelay}
                 onCreateExit={onCreateExit}
-                onToggleExclude={onToggleExclude}
+                onToggleGlobalExclude={onToggleGlobalExclude}
               />
             ))}
 
           <div className="flex flex-col gap-1">
-            {filteredNodes.map((node) => (
+            {activeNodes.map((node) => (
               <AssetNodeRow
                 key={`${node.sourceId}:${node.fingerprint}`}
                 node={node}
                 splitMode={splitMode}
-                canAddRelay={canAddRelay}
-                placedTier={placedSub?.tier ?? null}
-                placedSourceKey={placedSub ? subKey : null}
-                excluded={
-                  placedSub
-                    ? isNodeExcludedByPatterns(node, placedSub.exclude)
-                    : false
-                }
+                globallyRemoved={false}
                 onAddRelay={onAddRelay}
                 onCreateExit={onCreateExit}
-                onToggleExclude={onToggleExclude}
+                onToggleGlobalExclude={onToggleGlobalExclude}
               />
             ))}
           </div>
+
+          {removedNodes.length > 0 && (
+            <div className="flex flex-col gap-1 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowRemovedNodes((prev) => !prev)}
+                className="self-start text-[11px] text-muted-foreground underline hover:text-foreground"
+              >
+                {showRemovedNodes
+                  ? t.assetHideRemoved
+                  : `${t.assetShowRemovedPrefix}${removedNodes.length}${t.assetShowRemovedSuffix}`}
+              </button>
+              {showRemovedNodes &&
+                removedNodes.map((node) => (
+                  <AssetNodeRow
+                    key={`removed:${node.sourceId}:${node.fingerprint}`}
+                    node={node}
+                    splitMode={splitMode}
+                    globallyRemoved
+                    onAddRelay={onAddRelay}
+                    onCreateExit={onCreateExit}
+                    onToggleGlobalExclude={onToggleGlobalExclude}
+                  />
+                ))}
+            </div>
+          )}
         </div>
       )}
     </div>

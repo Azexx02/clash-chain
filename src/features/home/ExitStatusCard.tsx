@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn, formatBytes, formatTimeSlotLabel } from '@/lib/utils'
+import { type MessageMap, useT } from '@/locales/messages'
+import { useLocaleStore } from '@/stores/localeStore'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
@@ -16,32 +18,35 @@ interface ExitStatusCardProps {
   onSelect: () => void
 }
 
-function stateBadge(state: ExitRuntimeState | undefined): {
+function stateBadge(
+  state: ExitRuntimeState | undefined,
+  t: MessageMap,
+): {
   label: string
   variant: 'success' | 'warning' | 'destructive' | 'secondary' | 'default'
 } {
   if (!state) {
-    return { label: '待同步', variant: 'secondary' }
+    return { label: t.exitStatePending, variant: 'secondary' }
   }
   switch (state.kind) {
     case 'dormant':
-      return { label: '休眠（零探测）', variant: 'secondary' }
+      return { label: t.exitStateDormant, variant: 'secondary' }
     case 'coldStart':
-      return { label: '冷启动', variant: 'default' }
+      return { label: t.exitStateColdStart, variant: 'default' }
     case 'autoSteady':
-      return { label: '自动稳态', variant: 'success' }
+      return { label: t.exitStateAutoSteady, variant: 'success' }
     case 'manualRunning':
       return state.degraded
-        ? { label: '手动降级备选', variant: 'warning' }
-        : { label: '手动主路径', variant: 'success' }
+        ? { label: t.exitStateManualDegraded, variant: 'warning' }
+        : { label: t.exitStateManualPrimary, variant: 'success' }
     case 'paused':
-      return { label: '已暂停（零探测）', variant: 'secondary' }
+      return { label: t.exitStatePaused, variant: 'secondary' }
     case 'rebuilding':
-      return { label: '重建中', variant: 'default' }
+      return { label: t.exitStateRebuilding, variant: 'default' }
     case 'degradedGuard':
-      return { label: 'Guard 逃生接管', variant: 'warning' }
+      return { label: t.exitStateDegradedGuard, variant: 'warning' }
     case 'frozen':
-      return { label: '故障冻结', variant: 'destructive' }
+      return { label: t.exitStateFrozen, variant: 'destructive' }
   }
 }
 
@@ -50,24 +55,31 @@ export function ExitStatusCard({
   selected,
   onSelect,
 }: ExitStatusCardProps) {
+  const t = useT()
+  const locale = useLocaleStore((s) => s.locale)
   const telemetry = useExitTelemetry(exit.id)
   const exitUsedBytes = useRoutingStore(
     (s) => s.budget?.perExitUsedBytes[exit.id] ?? 0,
   )
   const verifyExitIp = useTopologyStore((s) => s.verifyExitIp)
   const [checking, setChecking] = useState(false)
+  const [verifyError, setVerifyError] = useState<string | null>(null)
 
-  const badge = stateBadge(telemetry?.state)
-  const slotLabel = formatTimeSlotLabel(telemetry?.activeTimeSlot)
+  const badge = stateBadge(telemetry?.state, t)
+  const slotLabel = formatTimeSlotLabel(telemetry?.activeTimeSlot, locale)
   const hopsText =
     telemetry && telemetry.activeHops.length > 0
       ? `${telemetry.activeHops.join(' → ')} → ${exit.exitNode.displayName}`
-      : `直连候选 / ${exit.exitNode.displayName}`
+      : `${t.directCandidateSlash}${exit.exitNode.displayName}`
 
   const handleVerifyIp = async () => {
     setChecking(true)
+    setVerifyError(null)
     try {
-      await verifyExitIp(exit.id)
+      const outcome = await verifyExitIp(exit.id)
+      if (!outcome.ok) {
+        setVerifyError(outcome.error)
+      }
     } finally {
       setChecking(false)
     }
@@ -121,7 +133,10 @@ export function ExitStatusCard({
 
         <div className="flex items-center justify-between gap-2 pt-1 text-xs">
           <div className="flex flex-wrap items-center gap-2 font-mono text-muted-foreground">
-            <span>出口 IP: {telemetry?.observedExitIp ?? '未校验'}</span>
+            <span>
+              {t.exitIpPrefix}
+              {telemetry?.observedExitIp ?? t.unverified}
+            </span>
             {telemetry?.lastRttMs !== null &&
               telemetry?.lastRttMs !== undefined && (
                 <span>· {telemetry.lastRttMs} ms</span>
@@ -135,10 +150,10 @@ export function ExitStatusCard({
                     : `${telemetry.lastThroughputKbps} Kbps`}
                 </span>
               )}
-            {telemetry && telemetry.shortlist.length > 0 && (
-              <span>· 候选 {telemetry.shortlist.length}</span>
-            )}
-            <span>· 探测消耗 {formatBytes(exitUsedBytes)}</span>
+            <span>
+              {t.probeSpendPrefix}
+              {formatBytes(exitUsedBytes)}
+            </span>
           </div>
           <Button
             variant="outline"
@@ -150,9 +165,16 @@ export function ExitStatusCard({
             }}
           >
             <RefreshCw className={cn('h-3 w-3', checking && 'animate-spin')} />
-            <span>校验 IP</span>
+            <span>{t.verifyIpBtn}</span>
           </Button>
         </div>
+
+        {verifyError && (
+          <p className="rounded border border-destructive/30 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+            {t.verifyTipPrefix}
+            {verifyError}
+          </p>
+        )}
       </CardContent>
     </Card>
   )

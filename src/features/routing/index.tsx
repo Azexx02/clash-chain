@@ -2,9 +2,7 @@ import { Layers, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import type {
-  ChainExit,
   ClaimMatch,
-  ClaimTarget,
   Layer1Claim,
   Layer2Engine,
   NodeRef,
@@ -21,47 +19,44 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { BuiltinLayer2Editor } from '@/features/routing/BuiltinLayer2Editor'
 import { ClaimFormDialog } from '@/features/routing/ClaimFormDialog'
+import { formatClaimTarget } from '@/features/routing/claimTargetHelpers'
+import { type MessageMap, useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
-function formatMatchRule(matchRule: ClaimMatch): string {
+function formatMatchRule(matchRule: ClaimMatch, t: MessageMap): string {
   switch (matchRule.type) {
     case 'process':
-      return `进程: ${matchRule.value}`
+      return `${t.matchProcess}${matchRule.value}`
     case 'domain':
-      return `域名: ${matchRule.value}`
+      return `${t.matchDomain}${matchRule.value}`
     case 'ip':
-      return `IP/CIDR: ${matchRule.value}`
+      return `${t.matchIp}${matchRule.value}`
     case 'servicePack':
-      return `服务包: ${matchRule.value}`
+      return `${t.matchServicePack}${matchRule.value}`
   }
-}
-
-function formatClaimTarget(
-  target: ClaimTarget,
-  chainExits: ChainExit[],
-): string {
-  if (target.kind === 'chainExit') {
-    const found = chainExits.find((e) => e.id === target.exit_id)
-    return found
-      ? `固定出口 · ${found.displayName}`
-      : `固定出口 · ${target.exit_id}`
-  }
-  return `普通节点 · ${target.node.displayName}`
 }
 
 export function RoutingFeature() {
+  const t = useT()
   const routing = useRoutingStore((s) => s.routing)
   const saveRouting = useRoutingStore((s) => s.saveRouting)
   const chainExits = useTopologyStore((s) => s.chainExits)
+  const customGroups = useTopologyStore((s) => s.customGroups)
   const subscriptions = useTopologyStore((s) => s.subscriptions)
+  const subscriptionExcludedNodes = useTopologyStore(
+    (s) => s.subscriptionExcludedNodes,
+  )
   const [saving, setSaving] = useState(false)
 
   if (!routing) {
     return null
   }
 
-  const regularNodes: NodeRef[] = subscriptions.flatMap((sub) => sub.nodes)
+  const excludedSet = new Set(subscriptionExcludedNodes)
+  const regularNodes: NodeRef[] = subscriptions.flatMap((sub) =>
+    sub.nodes.filter((n) => !excludedSet.has(`${n.sourceId}:${n.fingerprint}`)),
+  )
 
   const handleCreateClaim = async (claim: Layer1Claim): Promise<boolean> => {
     return saveRouting({
@@ -99,12 +94,9 @@ export function RoutingFeature() {
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-lg font-semibold text-foreground">
-          三层分流流水线
+          {t.routingTitle}
         </h1>
-        <p className="text-xs text-muted-foreground">
-          第 1 层强锁声明 → 第 2 层通用分流引擎 (Mode 2A 纯净规则) → 第 3
-          层默认兜底出站
-        </p>
+        <p className="text-xs text-muted-foreground">{t.routingSubtitle}</p>
       </div>
 
       <Card>
@@ -112,15 +104,15 @@ export function RoutingFeature() {
           <div>
             <CardTitle className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-primary" />
-              <span>第 1 层：强锁声明 (最高优先级)</span>
+              <span>{t.layer1Title}</span>
             </CardTitle>
-            <CardDescription>
-              锁定特定进程、域名、IP 或服务包至指定固定出口；支持 Fail-Closed
-              故障直接阻断防 IP 泄漏
-            </CardDescription>
+            <CardDescription>{t.layer1Desc}</CardDescription>
           </div>
           <ClaimFormDialog
             chainExits={chainExits}
+            customGroups={customGroups}
+            subscriptions={subscriptions}
+            excludedSet={excludedSet}
             regularNodes={regularNodes}
             onCreateClaim={handleCreateClaim}
           />
@@ -128,7 +120,7 @@ export function RoutingFeature() {
         <CardContent className="flex flex-col gap-2.5">
           {routing.layer1Claims.length === 0 ? (
             <p className="rounded-md border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-              暂无第 1 层强锁规则，所有未匹配规则流量将直接进入第 2 层通用引擎。
+              {t.noClaimsTip}
             </p>
           ) : (
             routing.layer1Claims.map((claim) => (
@@ -149,7 +141,7 @@ export function RoutingFeature() {
                         {claim.name}
                       </span>
                       <Badge variant="outline">
-                        {formatMatchRule(claim.matchRule)}
+                        {formatMatchRule(claim.matchRule, t)}
                       </Badge>
                       <Badge
                         variant={
@@ -169,7 +161,14 @@ export function RoutingFeature() {
                       </Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      → {formatClaimTarget(claim.target, chainExits)}
+                      →{' '}
+                      {formatClaimTarget(
+                        claim.target,
+                        chainExits,
+                        customGroups,
+                        subscriptions,
+                        t,
+                      )}
                     </p>
                   </div>
                 </div>
@@ -177,7 +176,7 @@ export function RoutingFeature() {
                   size="sm"
                   variant="ghost"
                   onClick={() => handleDeleteClaim(claim.id)}
-                  title="删除强锁规则"
+                  title={t.deleteClaimTip}
                 >
                   <Trash2 className="h-4 w-4 text-muted-foreground hover:text-destructive" />
                 </Button>
@@ -191,11 +190,9 @@ export function RoutingFeature() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-primary" />
-            <span>第 2 层：内置通用分流引擎 (Mode 2A)</span>
+            <span>{t.layer2Title}</span>
           </CardTitle>
-          <CardDescription>
-            忽略第三方订阅自带的策略组与规则，完全由本软件编排直连、阻断与默认出站流水线
-          </CardDescription>
+          <CardDescription>{t.layer2Desc}</CardDescription>
         </CardHeader>
         <CardContent>
           <BuiltinLayer2Editor

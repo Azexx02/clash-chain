@@ -19,18 +19,27 @@ export function formatBytes(bytes: number): string {
   return `${scaled.toFixed(exponent === 0 ? 0 : 1)} ${unit}`
 }
 
-const TIME_SLOT_LABELS: Record<string, string> = {
+const TIME_SLOT_ZH: Record<string, string> = {
   T0: 'T0 深夜',
   T1: 'T1 日间',
   T2: 'T2 午后',
   T3: 'T3 晚高峰',
 }
 
+const TIME_SLOT_EN: Record<string, string> = {
+  T0: 'T0 Night',
+  T1: 'T1 Day',
+  T2: 'T2 Afternoon',
+  T3: 'T3 Peak',
+}
+
 export function formatTimeSlotLabel(
   slot: string | null | undefined,
+  locale: 'zh-CN' | 'en-US' = 'zh-CN',
 ): string | null {
   if (!slot) {
     return null
   }
-  return TIME_SLOT_LABELS[slot] ?? slot
+  const map = locale === 'en-US' ? TIME_SLOT_EN : TIME_SLOT_ZH
+  return map[slot] ?? slot
 }

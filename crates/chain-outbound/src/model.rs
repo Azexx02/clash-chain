@@ -1,7 +1,12 @@
+pub use crate::routing_model::{
+    ClaimMatch, ClaimTarget, ClientRoutingConfig, CustomProxyGroup, CustomProxyGroupType, FailPolicy, Layer1Claim,
+    Layer2Engine, OutboundTarget, ProbeSettings, RoutingMode, ServicePackId, default_cn_direct_rules,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::collections::HashSet;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeRef {
     pub source_id: String,
@@ -9,14 +14,12 @@ pub struct NodeRef {
     pub display_name: String,
     pub entry_domain: String,
 }
-
 impl NodeRef {
     #[must_use]
     pub const fn identity_key(&self) -> (&str, &str) {
         (self.source_id.as_str(), self.fingerprint.as_str())
     }
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RelaySourceItem {
@@ -28,12 +31,16 @@ pub enum RelaySourceItem {
         label: String,
         #[serde(default)]
         exclude: Vec<String>,
+        #[serde(default)]
+        instance_id: Option<String>,
     },
     Group {
         source_id: String,
         group_name: String,
         #[serde(default)]
         exclude: Vec<String>,
+        #[serde(default)]
+        instance_id: Option<String>,
     },
 }
 
@@ -63,6 +70,12 @@ pub struct RelayPoolConfig {
     pub tier2_sources: Vec<RelaySourceItem>,
     pub exclude: Vec<String>,
     pub max_per_entry: u16,
+    #[serde(default = "default_max_hops")]
+    pub max_hops: u8,
+}
+
+const fn default_max_hops() -> u8 {
+    2
 }
 
 impl Default for RelayPoolConfig {
@@ -73,15 +86,72 @@ impl Default for RelayPoolConfig {
             tier2_sources: Vec::new(),
             exclude: Vec::new(),
             max_per_entry: 2,
+            max_hops: default_max_hops(),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualPathMode {
+    #[default]
+    Exact,
+    FixedEntry,
+    FixedExit,
+    FixedEnds,
+    FixedSegment,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualPathSpec {
     // 0 hops represents an explicit manual direct route (local -> exit), 1 or 2 hops represent relayed routes.
     pub hops: Vec<NodeRef>,
+    #[serde(default)]
+    pub mode: ManualPathMode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum GraphEndpoint {
+    Local,
+    Node {
+        node: NodeRef,
+    },
+    Subscription {
+        source_id: String,
+        #[serde(default)]
+        instance_id: Option<String>,
+    },
+    Group {
+        source_id: String,
+        group_name: String,
+        #[serde(default)]
+        instance_id: Option<String>,
+    },
+    Exit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualEdgePriority {
+    #[default]
+    Backup,
+    Priority,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualGraphEdge {
+    pub id: String,
+    pub from: GraphEndpoint,
+    pub to: GraphEndpoint,
+    #[serde(default)]
+    pub source_handle: Option<String>,
+    #[serde(default)]
+    pub target_handle: Option<String>,
+    #[serde(default)]
+    pub priority: ManualEdgePriority,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -90,15 +160,23 @@ pub struct ManualPathSpec {
 pub struct ManualRouteConfig {
     pub primary: Option<ManualPathSpec>,
     pub backups: Vec<ManualPathSpec>,
+    #[serde(default)]
+    pub edges: Vec<ManualGraphEdge>,
     pub strict_manual_only: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+fn default_board_id() -> String {
+    "default".to_owned()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChainExitConfig {
     pub id: String,
     pub display_name: String,
     pub exit_node: NodeRef,
+    #[serde(default = "default_board_id")]
+    pub board_id: String,
     #[serde(default)]
     pub direct_to_exit: DirectToExitPolicy,
     #[serde(default)]
@@ -109,162 +187,69 @@ pub struct ChainExitConfig {
     pub manual_route: ManualRouteConfig,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum RoutingMode {
-    #[default]
-    Rule,
-    Global,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum ServicePackId {
-    OpenAi,
-    Anthropic,
-    GoogleAi,
-    Github,
-    Telegram,
-    CorporateSsh,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "type", content = "value", rename_all = "camelCase")]
-pub enum ClaimMatch {
-    Process(String),
-    Domain(String),
-    Ip(String),
-    ServicePack(ServicePackId),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ClaimTarget {
-    ChainExit { exit_id: String },
-    RegularNode { node: NodeRef },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
-#[serde(rename_all = "snake_case")]
-pub enum FailPolicy {
-    #[default]
-    FailClosed,
-    FailOpen,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct Layer1Claim {
+pub struct WorkbenchBoard {
     pub id: String,
     pub name: String,
-    pub enabled: bool,
-    pub match_rule: ClaimMatch,
-    pub target: ClaimTarget,
     #[serde(default)]
-    pub fail_policy: FailPolicy,
+    pub relay_pool: RelayPoolConfig,
+    #[serde(default)]
+    pub shared_edges: Vec<ManualGraphEdge>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum Layer2Engine {
-    Builtin {
-        cn_direct: bool,
-        #[serde(default)]
-        custom_direct: Vec<String>,
-        #[serde(default)]
-        custom_reject: Vec<String>,
-    },
+#[must_use]
+pub fn extract_shared_edges(edges: &[ManualGraphEdge]) -> Vec<ManualGraphEdge> {
+    edges.iter().filter(|e| e.to != GraphEndpoint::Exit).cloned().collect()
 }
 
-impl Default for Layer2Engine {
-    fn default() -> Self {
-        Self::Builtin {
-            cn_direct: true,
-            custom_direct: Vec::new(),
-            custom_reject: Vec::new(),
+fn touches_exit_node(ep: &GraphEndpoint, exit: &ChainExitConfig) -> bool {
+    matches!(ep, GraphEndpoint::Node { node } if node.identity_key() == exit.exit_node.identity_key())
+}
+
+impl WorkbenchBoard {
+    pub fn sync_to_exit(&self, exit: &mut ChainExitConfig) {
+        exit.relay_pool = self.relay_pool.clone();
+        let mut merged = Vec::new();
+        let mut seen = HashSet::new();
+
+        for edge in &self.shared_edges {
+            if edge.to == GraphEndpoint::Exit
+                || touches_exit_node(&edge.from, exit)
+                || touches_exit_node(&edge.to, exit)
+            {
+                continue;
+            }
+            if seen.insert((edge.from.clone(), edge.to.clone())) {
+                merged.push(edge.clone());
+            }
         }
+        for edge in &exit.manual_route.edges {
+            if edge.to != GraphEndpoint::Exit || touches_exit_node(&edge.from, exit) {
+                continue;
+            }
+            if seen.insert((edge.from.clone(), edge.to.clone())) {
+                merged.push(edge.clone());
+            }
+        }
+        exit.manual_route.edges = merged;
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum OutboundTarget {
-    ChainExit {
-        exit_id: String,
-    },
-    RegularNode {
-        node: NodeRef,
-    },
-    #[default]
-    Direct,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-#[serde(default)]
-pub struct ClientRoutingConfig {
-    pub mode: RoutingMode,
-    pub layer1_claims: Vec<Layer1Claim>,
-    pub layer2_engine: Layer2Engine,
-    pub default_outbound: OutboundTarget,
-    pub global_outbound: OutboundTarget,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-#[serde(default)]
-pub struct ProbeSettings {
-    pub enabled: bool,
-    pub guard_interval_secs: u64,
-    pub targets: Vec<String>,
-    pub ip_echo_url: String,
-    pub throughput_probe_url: String,
-    pub probe_duration_ms: u64,
-    pub max_download_kb: u32,
-    pub per_exit_daily_budget_mb: u32,
-    pub global_daily_budget_mb: u32,
-    pub max_2hop_rtt_ms: u32,
-    pub max_detour_ms: i32,
-}
-
-impl Default for ProbeSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            guard_interval_secs: 60,
-            targets: vec![
-                "https://cp.cloudflare.com/generate_204".to_owned(),
-                "https://www.gstatic.com/generate_204".to_owned(),
-            ],
-            ip_echo_url: "https://api.ipify.org".to_owned(),
-            throughput_probe_url: "https://speed.cloudflare.com/__down?bytes=1048576".to_owned(),
-            probe_duration_ms: 2500,
-            max_download_kb: 1024,
-            per_exit_daily_budget_mb: 50,
-            global_daily_budget_mb: 80,
-            max_2hop_rtt_ms: 650,
-            max_detour_ms: 150,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct ChainWorkspaceConfig {
     pub version: u32,
     pub routing: ClientRoutingConfig,
     pub chain_exits: Vec<ChainExitConfig>,
+    #[serde(default)]
+    pub boards: Vec<WorkbenchBoard>,
     pub probe: ProbeSettings,
-}
-
-impl Default for ChainWorkspaceConfig {
-    fn default() -> Self {
-        Self {
-            version: 1,
-            routing: ClientRoutingConfig::default(),
-            chain_exits: Vec::new(),
-            probe: ProbeSettings::default(),
-        }
-    }
+    #[serde(default)]
+    pub excluded_relay_nodes: Vec<String>,
+    #[serde(default)]
+    pub subscription_excluded_nodes: Vec<String>,
+    #[serde(default)]
+    pub custom_groups: Vec<CustomProxyGroup>,
 }

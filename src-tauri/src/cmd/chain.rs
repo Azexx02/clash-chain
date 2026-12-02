@@ -2,8 +2,8 @@ use super::{CmdResult, StringifyErr as _, coded_error};
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
 use chain_outbound::{
-    ChainExitConfig, ClaimMatch, ClientRoutingConfig, ExitIpCheckResult, ManualScanReport, NodeRef, OutboundTarget,
-    ProbeSettings, RoutingMode,
+    ChainExitConfig, ClaimMatch, ClientRoutingConfig, CustomProxyGroup, ExitIpCheckResult, ManualScanReport, NodeRef,
+    OutboundTarget, ProbeSettings, RoutingMode, WorkbenchBoard,
 };
 use std::collections::HashMap;
 use tauri_plugin_mihomo::models::Connection;
@@ -158,6 +158,45 @@ pub async fn probe_node_delays(nodes: Vec<NodeRef>) -> CmdResult<HashMap<String,
         .probe_node_delays(nodes)
         .await
         .map_err(|e| coded_error("CHAIN_NODE_PROBE_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_excluded_relay_nodes(excluded: Vec<String>) -> CmdResult<ChainSnapshotView> {
+    ChainRuntimeService::global()
+        .set_excluded_relay_nodes(excluded)
+        .await
+        .map_err(|e| coded_error("CHAIN_EXCLUDES_SAVE_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_subscription_excluded_nodes(excluded: Vec<String>) -> CmdResult<ChainSnapshotView> {
+    ChainRuntimeService::global()
+        .set_subscription_excluded_nodes(excluded)
+        .await
+        .map_err(|e| coded_error("CHAIN_SUB_EXCLUDES_SAVE_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_custom_proxy_groups(groups: Vec<CustomProxyGroup>) -> CmdResult<ChainSnapshotView> {
+    ChainRuntimeService::global()
+        .save_custom_proxy_groups(groups)
+        .await
+        .map_err(|e| coded_error("CHAIN_GROUPS_SAVE_FAILED", format!("{e:#}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_workbench_boards(
+    boards: Vec<WorkbenchBoard>,
+    exits: Vec<ChainExitConfig>,
+) -> CmdResult<ChainSnapshotView> {
+    ChainRuntimeService::global()
+        .save_workbench_boards(boards, exits)
+        .await
+        .map_err(|e| coded_error("CHAIN_BOARDS_SAVE_FAILED", format!("{e:#}")))
 }
 
 #[tauri::command]

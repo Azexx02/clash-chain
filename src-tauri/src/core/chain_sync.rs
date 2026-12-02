@@ -7,7 +7,10 @@ use crate::core::{CoreManager, handle::Handle, timer::Timer};
 use crate::process::AsyncHandler;
 use crate::utils::dirs;
 use anyhow::{Context as _, Result};
-use chain_outbound::{AssetPool, ChainWorkspaceConfig, HistoryStore, NodeRef};
+use chain_outbound::{
+    AssetPool, ChainExitConfig, ChainWorkspaceConfig, HistoryStore, NodeRef, OutboundTarget, WorkbenchBoard,
+    validate_exit_dag_with_pool,
+};
 use clash_verge_logging::{Type, logging, logging_error};
 use futures::stream::{self, StreamExt as _};
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig as _};
@@ -241,6 +244,36 @@ impl ChainRuntimeService {
                 }
             }
         });
+    }
+
+    pub async fn save_workbench_boards(
+        &self,
+        boards: Vec<WorkbenchBoard>,
+        mut exits: Vec<ChainExitConfig>,
+    ) -> Result<crate::core::chain_runtime::ChainSnapshotView> {
+        let pool = self.asset_pool.read().await.clone();
+        let board_map: HashMap<&str, &WorkbenchBoard> = boards.iter().map(|b| (b.id.as_str(), b)).collect();
+        for exit in &mut exits {
+            if let Some(board) = board_map.get(exit.board_id.as_str()) {
+                board.sync_to_exit(exit);
+            }
+            validate_exit_dag_with_pool(exit, &pool)?;
+        }
+        let valid_ids: HashSet<String> = exits.iter().map(|e| e.id.clone()).collect();
+        self.mutate_workspace(move |ws| {
+            ws.boards = boards;
+            ws.chain_exits = exits;
+            if matches!(&ws.routing.default_outbound, OutboundTarget::ChainExit { exit_id } if !valid_ids.contains(exit_id))
+            {
+                ws.routing.default_outbound = OutboundTarget::Direct;
+            }
+            if matches!(&ws.routing.global_outbound, OutboundTarget::ChainExit { exit_id } if !valid_ids.contains(exit_id))
+            {
+                ws.routing.global_outbound = OutboundTarget::Direct;
+            }
+            Ok(())
+        })
+        .await
     }
 }
 

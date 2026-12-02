@@ -1,30 +1,54 @@
 use crate::asset::{AssetPool, PhysicalNode};
 use crate::dag::{CompiledPath, build_compiled_path, push_unique_path};
+use crate::graph_compile::compile_graph_paths;
 use crate::model::{
-    ChainExitConfig, DirectToExitPolicy, ManualPathSpec, NodeRef, RelayPoolConfig, RelaySourceItem, RelayTierMode,
+    ChainExitConfig, DirectToExitPolicy, ManualPathMode, ManualPathSpec, NodeRef, RelayPoolConfig, RelaySourceItem,
+    RelayTierMode,
+};
+use crate::pool_expand::{
+    expand_sources_filtered, hop_conflicts_with_node, nodes_conflict_for_chain, pick_distinct_entry_candidates,
+    same_single_package_only,
 };
 use crate::telemetry::PathOrigin;
 use std::collections::{HashMap, HashSet};
 
 const UNIFIED_MAX_K1: usize = 3;
 const UNIFIED_MAX_K2: usize = 3;
-const UNIFIED_MAX_2HOP_PATHS: usize = 9;
-const SPLIT_MAX_2HOP_PATHS: usize = 16;
+pub(crate) const UNIFIED_MAX_2HOP_PATHS: usize = 9;
+pub(crate) const SPLIT_MAX_2HOP_PATHS: usize = 16;
 
 #[must_use]
 pub fn build_exit_paths(exit: &ChainExitConfig, pool: &AssetPool) -> Vec<CompiledPath> {
+    build_exit_paths_with_excludes(exit, pool, &[])
+}
+
+#[must_use]
+pub fn build_exit_paths_with_excludes(
+    exit: &ChainExitConfig,
+    pool: &AssetPool,
+    workspace_excluded: &[String],
+) -> Vec<CompiledPath> {
     if pool.find_node(&exit.exit_node).is_none() {
         return Vec::new();
     }
+    let excluded_set: HashSet<&str> = workspace_excluded.iter().map(String::as_str).collect();
     let mut paths = Vec::new();
     let mut seen_path_ids = HashSet::new();
 
-    collect_manual_paths(exit, pool, &mut seen_path_ids, &mut paths);
+    if !compile_graph_paths(exit, pool, &excluded_set, &mut seen_path_ids, &mut paths) {
+        let coupled_next = collect_coupled_next_map(exit, pool);
+        collect_manual_paths(exit, pool, &excluded_set, &mut seen_path_ids, &mut paths);
 
-    let strict_manual_blocks_auto = exit.manual_route.strict_manual_only
-        && (exit.manual_route.primary.is_some() || !exit.manual_route.backups.is_empty());
-    if !strict_manual_blocks_auto {
-        collect_auto_paths(exit, pool, &mut seen_path_ids, &mut paths);
+        let has_hard_manual = exit
+            .manual_route
+            .primary
+            .iter()
+            .chain(exit.manual_route.backups.iter())
+            .any(|s| s.mode != ManualPathMode::FixedSegment);
+        let strict_manual_blocks_auto = exit.manual_route.strict_manual_only && has_hard_manual;
+        if !strict_manual_blocks_auto {
+            collect_auto_paths(exit, pool, &excluded_set, &coupled_next, &mut seen_path_ids, &mut paths);
+        }
     }
 
     if exit.direct_to_exit != DirectToExitPolicy::Off {
@@ -44,77 +68,13 @@ pub(crate) fn expand_sources<'a>(
     exit_node: &NodeRef,
     pool: &'a AssetPool,
 ) -> Vec<&'a PhysicalNode> {
-    let mut raw_nodes: Vec<&'a PhysicalNode> = Vec::new();
-    let mut seen_keys = HashSet::new();
-
-    for source in sources {
-        match source {
-            RelaySourceItem::Node { node } => {
-                if let Some(physical) = pool.find_node(node) {
-                    push_physical_candidate(physical, &[], global_exclude, exit_node, &mut seen_keys, &mut raw_nodes);
-                }
-            }
-            RelaySourceItem::Subscription { source_id, exclude, .. } => {
-                if let Some(sub) = pool.subscription(source_id) {
-                    for physical in &sub.nodes {
-                        push_physical_candidate(
-                            physical,
-                            exclude,
-                            global_exclude,
-                            exit_node,
-                            &mut seen_keys,
-                            &mut raw_nodes,
-                        );
-                    }
-                }
-            }
-            RelaySourceItem::Group {
-                source_id,
-                group_name,
-                exclude,
-            } => expand_group_source(
-                source_id,
-                group_name,
-                exclude,
-                global_exclude,
-                exit_node,
-                pool,
-                &mut seen_keys,
-                &mut raw_nodes,
-            ),
-        }
-    }
-
-    cap_by_entry_domain(raw_nodes, max_per_entry)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn expand_group_source<'a>(
-    source_id: &str,
-    group_name: &str,
-    exclude: &[String],
-    global_exclude: &[String],
-    exit_node: &NodeRef,
-    pool: &'a AssetPool,
-    seen_keys: &mut HashSet<(&'a str, &'a str)>,
-    out: &mut Vec<&'a PhysicalNode>,
-) {
-    let Some(sub) = pool.subscription(source_id) else {
-        return;
-    };
-    let Some(group) = sub.groups.iter().find(|g| g.group_name == *group_name) else {
-        return;
-    };
-    for fp in &group.member_fingerprints {
-        if let Some(physical) = pool.find_by_key(source_id, fp) {
-            push_physical_candidate(physical, exclude, global_exclude, exit_node, seen_keys, out);
-        }
-    }
+    expand_sources_filtered(sources, global_exclude, &HashSet::new(), max_per_entry, exit_node, pool)
 }
 
 fn collect_manual_paths(
     exit: &ChainExitConfig,
     pool: &AssetPool,
+    workspace_excluded: &HashSet<&str>,
     seen: &mut HashSet<String>,
     out: &mut Vec<CompiledPath>,
 ) {
@@ -134,7 +94,87 @@ fn collect_manual_paths(
         let Some(hops) = resolve_hops(spec, pool) else {
             continue;
         };
-        push_unique_path(out, seen, build_compiled_path(exit, origin, hops));
+        match (spec.mode, hops.as_slice()) {
+            (ManualPathMode::FixedEntry, [entry_hop]) => {
+                push_unique_path(out, seen, build_compiled_path(exit, origin, vec![entry_hop.clone()]));
+                if exit.relay_pool.max_hops >= 2 {
+                    expand_fixed_anchor_2hop(exit, pool, workspace_excluded, origin, entry_hop, true, seen, out);
+                }
+            }
+            (ManualPathMode::FixedExit, [exit_hop]) => {
+                push_unique_path(out, seen, build_compiled_path(exit, origin, vec![exit_hop.clone()]));
+                if exit.relay_pool.max_hops >= 2 {
+                    expand_fixed_anchor_2hop(exit, pool, workspace_excluded, origin, exit_hop, false, seen, out);
+                }
+            }
+            (ManualPathMode::FixedEnds, [h1, h2]) => {
+                push_unique_path(
+                    out,
+                    seen,
+                    build_compiled_path(exit, origin, vec![h1.clone(), h2.clone()]),
+                );
+            }
+            (ManualPathMode::FixedSegment, [h1, h2]) => {
+                // Coupled A->B segment competes in auto selection as a macro-node rather than forcing manual lock.
+                push_unique_path(
+                    out,
+                    seen,
+                    build_compiled_path(exit, PathOrigin::Auto2Hop, vec![h1.clone(), h2.clone()]),
+                );
+            }
+            _ => {
+                push_unique_path(out, seen, build_compiled_path(exit, origin, hops));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_fixed_anchor_2hop(
+    exit: &ChainExitConfig,
+    pool: &AssetPool,
+    workspace_excluded: &HashSet<&str>,
+    origin: PathOrigin,
+    anchor: &NodeRef,
+    anchor_is_entry: bool,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<CompiledPath>,
+) {
+    let rp = &exit.relay_pool;
+    let sources = if anchor_is_entry && rp.tier_mode == RelayTierMode::Split2Tier {
+        &rp.tier2_sources
+    } else {
+        &rp.tier1_sources
+    };
+    let candidates = expand_sources_filtered(
+        sources,
+        &rp.exclude,
+        workspace_excluded,
+        rp.max_per_entry,
+        &exit.exit_node,
+        pool,
+    );
+    let limit = if rp.tier_mode == RelayTierMode::Split2Tier {
+        SPLIT_MAX_2HOP_PATHS
+    } else {
+        UNIFIED_MAX_2HOP_PATHS
+    };
+    let mut added = 0usize;
+    for peer in candidates {
+        if added >= limit {
+            return;
+        }
+        if hop_conflicts_with_node(anchor, peer, exit, pool) {
+            continue;
+        }
+        let hops = if anchor_is_entry {
+            vec![anchor.clone(), peer.to_node_ref()]
+        } else {
+            vec![peer.to_node_ref(), anchor.clone()]
+        };
+        if push_unique_path(out, seen, build_compiled_path(exit, origin, hops)) {
+            added += 1;
+        }
     }
 }
 
@@ -147,9 +187,32 @@ fn resolve_hops(spec: &ManualPathSpec, pool: &AssetPool) -> Option<Vec<NodeRef>>
     Some(resolved)
 }
 
-fn collect_auto_paths(
+fn collect_coupled_next_map(
     exit: &ChainExitConfig,
     pool: &AssetPool,
+) -> HashMap<(String, String), HashSet<(String, String)>> {
+    let mut map: HashMap<(String, String), HashSet<(String, String)>> = HashMap::new();
+    for spec in exit
+        .manual_route
+        .primary
+        .iter()
+        .chain(exit.manual_route.backups.iter())
+        .filter(|s| s.mode == ManualPathMode::FixedSegment)
+    {
+        if let Some([h1, h2]) = resolve_hops(spec, pool).as_deref() {
+            map.entry((h1.source_id.clone(), h1.fingerprint.clone()))
+                .or_default()
+                .insert((h2.source_id.clone(), h2.fingerprint.clone()));
+        }
+    }
+    map
+}
+
+pub(crate) fn collect_auto_paths(
+    exit: &ChainExitConfig,
+    pool: &AssetPool,
+    workspace_excluded: &HashSet<&str>,
+    coupled_next: &HashMap<(String, String), HashSet<(String, String)>>,
     seen: &mut HashSet<String>,
     out: &mut Vec<CompiledPath>,
 ) {
@@ -159,10 +222,17 @@ fn collect_auto_paths(
         tier2_sources,
         exclude,
         max_per_entry,
+        max_hops,
     } = &exit.relay_pool;
 
-    let tier1 = expand_sources(tier1_sources, exclude, *max_per_entry, &exit.exit_node, pool);
-    for r1 in &tier1 {
+    let mut tier1_all = expand_sources_filtered(tier1_sources, exclude, workspace_excluded, 0, &exit.exit_node, pool);
+    tier1_all.sort_by_key(|n| crate::pool_slots::is_loopback_host(&n.entry_domain));
+    for r1 in &tier1_all {
+        let key = (r1.source_id.clone(), r1.fingerprint.clone());
+        // If A is coupled to B (A->B), entering A must proceed to B rather than going directly to Exit.
+        if coupled_next.contains_key(&key) {
+            continue;
+        }
         push_unique_path(
             out,
             seen,
@@ -170,36 +240,93 @@ fn collect_auto_paths(
         );
     }
 
+    if *max_hops < 2 {
+        return;
+    }
+    let mut tier1 = expand_sources_filtered(
+        tier1_sources,
+        exclude,
+        workspace_excluded,
+        *max_per_entry,
+        &exit.exit_node,
+        pool,
+    );
+    tier1.sort_by_key(|n| crate::pool_slots::is_loopback_host(&n.entry_domain));
+
     match tier_mode {
         RelayTierMode::Unified => {
             let s1 = pick_distinct_entry_candidates(&tier1, UNIFIED_MAX_K1, &HashSet::new());
             let s1_domains: HashSet<&str> = s1.iter().map(|n| n.entry_domain.as_str()).collect();
             let s2 = pick_distinct_entry_candidates(&tier1, UNIFIED_MAX_K2, &s1_domains);
-            emit_pruned_2hop(exit, &s1, &s2, UNIFIED_MAX_2HOP_PATHS, seen, out);
+            emit_pruned_2hop(exit, pool, &s1, &s2, coupled_next, UNIFIED_MAX_2HOP_PATHS, seen, out);
         }
         RelayTierMode::Split2Tier => {
-            let tier2 = expand_sources(tier2_sources, exclude, *max_per_entry, &exit.exit_node, pool);
-            emit_pruned_2hop(exit, &tier1, &tier2, SPLIT_MAX_2HOP_PATHS, seen, out);
+            let tier2 = expand_sources_filtered(
+                tier2_sources,
+                exclude,
+                workspace_excluded,
+                *max_per_entry,
+                &exit.exit_node,
+                pool,
+            );
+            emit_pruned_2hop(
+                exit,
+                pool,
+                &tier1,
+                &tier2,
+                coupled_next,
+                SPLIT_MAX_2HOP_PATHS,
+                seen,
+                out,
+            );
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_pruned_2hop(
     exit: &ChainExitConfig,
+    pool: &AssetPool,
     s1: &[&PhysicalNode],
     s2: &[&PhysicalNode],
+    coupled_next: &HashMap<(String, String), HashSet<(String, String)>>,
     limit: usize,
     seen: &mut HashSet<String>,
     out: &mut Vec<CompiledPath>,
 ) {
     let mut emitted = 0usize;
     for r1 in s1 {
+        let r1_key = (r1.source_id.clone(), r1.fingerprint.clone());
+        let required_next = coupled_next.get(&r1_key);
         for r2 in s2 {
             if emitted >= limit {
                 return;
             }
-            let same_node = r1.source_id == r2.source_id && r1.fingerprint == r2.fingerprint;
-            if same_node || r1.entry_domain == r2.entry_domain {
+            let conflict = nodes_conflict_for_chain(
+                &r1.source_id,
+                &r1.fingerprint,
+                &r1.raw_name,
+                &r1.entry_domain,
+                &r2.source_id,
+                &r2.fingerprint,
+                &r2.raw_name,
+                &r2.entry_domain,
+            );
+            if conflict
+                || same_single_package_only(
+                    &r1.source_id,
+                    &r1.fingerprint,
+                    &r2.source_id,
+                    &r2.fingerprint,
+                    exit,
+                    pool,
+                )
+            {
+                continue;
+            }
+            if let Some(allowed_next) = required_next
+                && !allowed_next.contains(&(r2.source_id.clone(), r2.fingerprint.clone()))
+            {
                 continue;
             }
             let path = build_compiled_path(exit, PathOrigin::Auto2Hop, vec![r1.to_node_ref(), r2.to_node_ref()]);
@@ -208,77 +335,4 @@ fn emit_pruned_2hop(
             }
         }
     }
-}
-
-fn pick_distinct_entry_candidates<'a>(
-    candidates: &[&'a PhysicalNode],
-    max_count: usize,
-    deprioritize_domains: &HashSet<&str>,
-) -> Vec<&'a PhysicalNode> {
-    let mut picked = Vec::with_capacity(max_count);
-    let mut used_domains = HashSet::new();
-
-    for pass_deprioritized in [false, true] {
-        for &node in candidates {
-            if picked.len() >= max_count {
-                return picked;
-            }
-            let is_deprioritized = deprioritize_domains.contains(node.entry_domain.as_str());
-            if is_deprioritized != pass_deprioritized {
-                continue;
-            }
-            if used_domains.insert(node.entry_domain.as_str()) {
-                picked.push(node);
-            }
-        }
-    }
-    picked
-}
-
-fn push_physical_candidate<'a>(
-    physical: &'a PhysicalNode,
-    item_exclude: &[String],
-    global_exclude: &[String],
-    exit_node: &NodeRef,
-    seen_keys: &mut HashSet<(&'a str, &'a str)>,
-    out: &mut Vec<&'a PhysicalNode>,
-) {
-    let key = (physical.source_id.as_str(), physical.fingerprint.as_str());
-    if key == exit_node.identity_key() {
-        return;
-    }
-    if is_excluded(physical, item_exclude) || is_excluded(physical, global_exclude) {
-        return;
-    }
-    if seen_keys.insert(key) {
-        out.push(physical);
-    }
-}
-
-fn cap_by_entry_domain<'a>(nodes: Vec<&'a PhysicalNode>, max_per_entry: u16) -> Vec<&'a PhysicalNode> {
-    if max_per_entry == 0 {
-        return nodes;
-    }
-    let limit = usize::from(max_per_entry);
-    let mut counts: HashMap<&'a str, usize> = HashMap::new();
-    let mut out = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        let count = counts.entry(node.entry_domain.as_str()).or_insert(0);
-        if *count < limit {
-            *count += 1;
-            out.push(node);
-        }
-    }
-    out
-}
-
-fn is_excluded(physical: &PhysicalNode, patterns: &[String]) -> bool {
-    let lower = physical.display_name.to_ascii_lowercase();
-    patterns.iter().map(|p| p.trim()).filter(|p| !p.is_empty()).any(|pat| {
-        if let Some(fp) = pat.strip_prefix("fp:") {
-            physical.fingerprint == fp
-        } else {
-            lower.contains(&pat.to_ascii_lowercase())
-        }
-    })
 }

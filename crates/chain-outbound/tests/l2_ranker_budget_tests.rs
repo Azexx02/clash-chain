@@ -140,6 +140,7 @@ fn setup_workspace(dormant: bool) -> (AssetPool, ChainWorkspaceConfig) {
             id: "exit_us".to_owned(),
             display_name: "US-Static".to_owned(),
             exit_node,
+            board_id: "default".to_owned(),
             direct_to_exit: DirectToExitPolicy::Off,
             paused: false,
             relay_pool: RelayPoolConfig {
@@ -303,6 +304,7 @@ async fn tier1_failback_promotes_healthy_1hop_from_2hop_at_85_percent() {
         tier2_sources: vec![RelaySourceItem::Node { node: r2 }],
         exclude: Vec::new(),
         max_per_entry: 2,
+        ..RelayPoolConfig::default()
     };
 
     let compiled = compile_workspace(&ws, &pool, 17899).unwrap();

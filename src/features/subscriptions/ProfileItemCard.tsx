@@ -4,6 +4,7 @@ import type { PrfItem_Serialize } from '@/api/bindings'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatBytes } from '@/lib/utils'
+import { useT } from '@/locales/messages'
 
 interface ProfileItemCardProps {
   item: PrfItem_Serialize
@@ -12,9 +13,9 @@ interface ProfileItemCardProps {
   onDelete: (uid: string) => void
 }
 
-function formatTimestamp(ts: number | null): string {
+function formatTimestamp(ts: number | null, emptyText: string): string {
   if (!ts) {
-    return '尚未记录更新时间'
+    return emptyText
   }
   const ms = ts > 1_000_000_000_000 ? ts : ts * 1000
   return new Date(ms).toLocaleString()
@@ -45,6 +46,7 @@ export function ProfileItemCard({
   onUpdate,
   onDelete,
 }: ProfileItemCardProps) {
+  const t = useT()
   const uid = item.uid
   const isRemote = item.type === 'remote'
   const host = isRemote ? extractHost(item.url) : null
@@ -66,7 +68,7 @@ export function ProfileItemCard({
               {item.name ?? uid}
             </span>
             <Badge variant={isRemote ? 'default' : 'secondary'}>
-              {isRemote ? '远程订阅' : '本地配置'}
+              {isRemote ? t.remoteSubBadge : t.localConfigBadge}
             </Badge>
             {host && (
               <span className="truncate text-[11px] text-muted-foreground">
@@ -75,7 +77,8 @@ export function ProfileItemCard({
             )}
           </div>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            更新时间：{formatTimestamp(item.updated)}
+            {t.updatedAtPrefix}
+            {formatTimestamp(item.updated, t.unrecordedUpdateTime)}
           </p>
         </div>
 
@@ -90,7 +93,7 @@ export function ProfileItemCard({
                   onUpdate(uid)
                 }
               }}
-              title="更新订阅"
+              title={t.updateSubTip}
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${busyId === `update:${uid}` ? 'animate-spin' : ''}`}
@@ -106,7 +109,7 @@ export function ProfileItemCard({
                 onDelete(uid)
               }
             }}
-            title="删除订阅"
+            title={t.deleteSubTip}
           >
             <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
           </Button>
@@ -119,9 +122,14 @@ export function ProfileItemCard({
             <span>
               {hasTraffic
                 ? `${formatBytes(usedBytes)} / ${formatBytes(extra.total)}`
-                : '流量信息'}
+                : t.trafficInfoFallback}
             </span>
-            {expireText && <span>到期：{expireText}</span>}
+            {expireText && (
+              <span>
+                {t.expireAtPrefix}
+                {expireText}
+              </span>
+            )}
           </div>
           {hasTraffic && (
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">

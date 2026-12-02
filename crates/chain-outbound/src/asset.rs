@@ -3,6 +3,7 @@ use crate::fingerprint::{RESERVED_OBJECT_PREFIX, compute_proxy_fingerprint};
 use crate::model::NodeRef;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
+use sha2::{Digest as _, Sha256};
 use specta::Type;
 use std::collections::{HashMap, HashSet};
 
@@ -91,10 +92,16 @@ impl SubscriptionAsset {
                     Ok(node) if !seen_names.insert(node.raw_name.clone()) => {
                         warnings.push(format!("source '{label}': skipped duplicate proxy '{}'", node.raw_name));
                     }
-                    Ok(node) if !seen_fps.insert(node.fingerprint.clone()) => {
-                        warnings.push(format!("source '{label}': duplicate fp '{}'", node.raw_name));
-                    }
-                    Ok(node) => {
+                    Ok(mut node) => {
+                        if !seen_fps.insert(node.fingerprint.clone()) {
+                            let digest = Sha256::digest(format!("{}:{}", node.fingerprint, node.raw_name).as_bytes());
+                            let mut disambiguated = hex::encode(&digest[..16]);
+                            while !seen_fps.insert(disambiguated.clone()) {
+                                let next = Sha256::digest(disambiguated.as_bytes());
+                                disambiguated = hex::encode(&next[..16]);
+                            }
+                            node.fingerprint = disambiguated;
+                        }
                         name_to_fp.insert(node.raw_name.clone(), node.fingerprint.clone());
                         nodes.push(node);
                     }

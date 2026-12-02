@@ -78,6 +78,10 @@ impl Handle {
         Self::send_event(FrontendEvent::ChainStateChanged);
     }
 
+    pub fn notify_chain_scan_progress(progress: chain_outbound::ScanProgress) {
+        Self::send_event(FrontendEvent::ChainScanProgress(progress));
+    }
+
     pub fn notice(status: NoticeStatus, message: impl Into<Arc<str>>) {
         Self::send_event(FrontendEvent::NoticeMessage {
             status,

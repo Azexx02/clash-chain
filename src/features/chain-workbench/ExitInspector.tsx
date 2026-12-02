@@ -1,4 +1,10 @@
-import { Lock, Pause, Play } from 'lucide-react'
+import {
+  Lock,
+  PanelRightClose,
+  PanelRightOpen,
+  Pause,
+  Play,
+} from 'lucide-react'
 import { useState } from 'react'
 
 import type {
@@ -21,57 +27,53 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { ExitScanDialog } from '@/features/chain-workbench/ExitScanDialog'
 import { ExitTelemetrySection } from '@/features/chain-workbench/ExitTelemetrySection'
+import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
+import type { IpVerifyOutcome } from '@/stores/topologyStore'
 
 interface ExitInspectorProps {
-  width: number
+  collapsed: boolean
+  onToggleCollapse: () => void
   exit: ChainExit | null
   saving: boolean
   onSaveExit: (next: ChainExit) => Promise<boolean>
   onTogglePause: (exitId: string, paused: boolean) => Promise<boolean>
-  onVerifyIp: (exitId: string) => Promise<ExitIpCheckResult | null>
+  onVerifyIp: (exitId: string) => Promise<IpVerifyOutcome>
   onDeleteExit: (exitId: string) => Promise<boolean>
 }
 
 function ExitInspectorForm({
   exit,
   saving,
+  onToggleCollapse,
   onSaveExit,
   onTogglePause,
   onVerifyIp,
   onDeleteExit,
-}: {
-  exit: ChainExit
-  saving: boolean
-  onSaveExit: (next: ChainExit) => Promise<boolean>
-  onTogglePause: (exitId: string, paused: boolean) => Promise<boolean>
-  onVerifyIp: (exitId: string) => Promise<ExitIpCheckResult | null>
-  onDeleteExit: (exitId: string) => Promise<boolean>
-}) {
+}: Omit<ExitInspectorProps, 'collapsed' | 'exit'> & { exit: ChainExit }) {
+  const t = useT()
   const telemetry = useExitTelemetry(exit.id)
   const budget = useRoutingStore((s) => s.budget)
   const exitUsedBytes = budget?.perExitUsedBytes[exit.id] ?? 0
   const [displayName, setDisplayName] = useState(exit.displayName)
   const [ipCheck, setIpCheck] = useState<ExitIpCheckResult | null>(null)
+  const [ipCheckError, setIpCheckError] = useState<string | null>(null)
   const [checkingIp, setCheckingIp] = useState(false)
 
   const handleRename = () => {
     const trimmed = displayName.trim()
-    if (!trimmed || trimmed === exit.displayName) {
-      return
-    }
+    if (!trimmed || trimmed === exit.displayName) return
     void onSaveExit({ ...exit, displayName: trimmed })
   }
 
   const handleTierMode = (mode: RelayTierMode) => {
-    if (mode === exit.relayPool.tierMode) {
-      return
+    if (mode !== exit.relayPool.tierMode) {
+      void onSaveExit({
+        ...exit,
+        relayPool: { ...exit.relayPool, tierMode: mode },
+      })
     }
-    void onSaveExit({
-      ...exit,
-      relayPool: { ...exit.relayPool, tierMode: mode },
-    })
   }
 
   const handleDirectPolicy = (policy: DirectToExitPolicy) => {
@@ -80,34 +82,49 @@ function ExitInspectorForm({
 
   const handleCheckIp = async () => {
     setCheckingIp(true)
+    setIpCheckError(null)
     try {
-      const res = await onVerifyIp(exit.id)
-      if (res) {
-        setIpCheck(res)
-      }
+      const outcome = await onVerifyIp(exit.id)
+      if (outcome.ok) setIpCheck(outcome.result)
+      else setIpCheckError(outcome.error)
     } finally {
       setCheckingIp(false)
     }
   }
 
   const hasManual =
-    exit.manualRoute.primary !== null || exit.manualRoute.backups.length > 0
+    exit.manualRoute.edges.length > 0 ||
+    exit.manualRoute.primary !== null ||
+    exit.manualRoute.backups.length > 0
 
   return (
-    <div className="flex flex-col gap-4 p-3.5 text-xs">
+    <div className="flex min-w-0 flex-col gap-4 p-4 text-xs">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 text-primary" />
-            <span className="font-semibold text-foreground">出口检查器</span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <span className="font-semibold text-foreground">
+              {t.inspectorTitle}
+            </span>
           </div>
-          <Badge variant="outline">{exit.id}</Badge>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Badge variant="outline">{exit.id}</Badge>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-6 w-6"
+              onClick={onToggleCollapse}
+              title={t.inspectorCollapseTip}
+            >
+              <PanelRightClose className="h-3.5 w-3.5" />
+            </Button>
+          </div>
         </div>
         <div className="flex gap-1.5">
           <Input
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            className="h-8 text-xs"
+            className="h-8 min-w-0 flex-1 text-xs"
           />
           <Button
             size="sm"
@@ -115,12 +132,13 @@ function ExitInspectorForm({
             disabled={saving || displayName.trim() === exit.displayName}
             onClick={handleRename}
           >
-            改名
+            {t.inspectorRenameBtn}
           </Button>
         </div>
-        <p className="text-[11px] text-muted-foreground">
-          落地节点：{exit.exitNode.displayName} (
-          {exit.exitNode.entryDomain || '直连'})
+        <p className="break-all text-[11px] text-muted-foreground">
+          {t.inspectorExitNodePrefix}
+          {exit.exitNode.displayName} (
+          {exit.exitNode.entryDomain || t.inspectorDirectLabel})
         </p>
       </div>
 
@@ -128,7 +146,9 @@ function ExitInspectorForm({
 
       <div className="flex flex-col gap-2.5">
         <div className="flex flex-col gap-1">
-          <span className="font-medium text-foreground">中继泳道拓扑</span>
+          <span className="font-medium text-foreground">
+            {t.inspectorTopologyLabel}
+          </span>
           <Select
             value={exit.relayPool.tierMode}
             onValueChange={(v) => handleTierMode(v as RelayTierMode)}
@@ -137,16 +157,18 @@ function ExitInspectorForm({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="unified">单中继池（1跳 + 同池2跳）</SelectItem>
+              <SelectItem value="unified">{t.inspectorTierUnified}</SelectItem>
               <SelectItem value="split2_tier">
-                分级中继（1级入口 → 2级中继）
+                {t.inspectorTierSplit}
               </SelectItem>
             </SelectContent>
           </Select>
         </div>
 
         <div className="flex flex-col gap-1">
-          <span className="font-medium text-foreground">直连落地策略</span>
+          <span className="font-medium text-foreground">
+            {t.inspectorDirectPolicyLabel}
+          </span>
           <Select
             value={exit.directToExit}
             onValueChange={(v) => handleDirectPolicy(v as DirectToExitPolicy)}
@@ -156,19 +178,23 @@ function ExitInspectorForm({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="candidate">
-                参与最优 RTT 竞争（默认）
+                {t.inspectorDirectCandidate}
               </SelectItem>
-              <SelectItem value="fallback_only">仅作末位兜底直连</SelectItem>
-              <SelectItem value="off">禁用自动直连</SelectItem>
+              <SelectItem value="fallback_only">
+                {t.inspectorDirectFallback}
+              </SelectItem>
+              <SelectItem value="off">{t.inspectorDirectOff}</SelectItem>
             </SelectContent>
           </Select>
         </div>
 
         <div className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-2">
-          <div>
-            <p className="font-medium text-foreground">严格手动路径模式</p>
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">
+              {t.inspectorStrictTitle}
+            </p>
             <p className="text-[11px] text-muted-foreground">
-              手动路径全灭后直接阻断，禁止退回自动池
+              {t.inspectorStrictDesc}
             </p>
           </div>
           <Switch
@@ -186,16 +212,18 @@ function ExitInspectorForm({
         </div>
 
         <div className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-2">
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             {exit.paused ? (
-              <Play className="h-3.5 w-3.5 text-muted-foreground" />
+              <Play className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             ) : (
-              <Pause className="h-3.5 w-3.5 text-primary" />
+              <Pause className="h-3.5 w-3.5 shrink-0 text-primary" />
             )}
-            <div>
-              <p className="font-medium text-foreground">暂停此出口 (零探测)</p>
+            <div className="min-w-0">
+              <p className="font-medium text-foreground">
+                {t.inspectorPauseTitle}
+              </p>
               <p className="text-[11px] text-muted-foreground">
-                停用探测且该链路暂不出网
+                {t.inspectorPauseDesc}
               </p>
             </div>
           </div>
@@ -213,10 +241,12 @@ function ExitInspectorForm({
       <ExitTelemetrySection
         saving={saving}
         hasManual={hasManual}
+        exitNodeName={exit.exitNode.displayName}
         telemetry={telemetry}
         perExitUsedBytes={exitUsedBytes}
         perExitLimitBytes={budget?.perExitLimitBytes ?? 50 * 1024 * 1024}
         ipCheck={ipCheck}
+        ipCheckError={ipCheckError}
         checkingIp={checkingIp}
         onResetManual={() => {
           void onSaveExit({
@@ -225,6 +255,7 @@ function ExitInspectorForm({
               ...exit.manualRoute,
               primary: null,
               backups: [],
+              edges: [],
             },
           })
         }}
@@ -242,7 +273,8 @@ function ExitInspectorForm({
 }
 
 export function ExitInspector({
-  width,
+  collapsed,
+  onToggleCollapse,
   exit,
   saving,
   onSaveExit,
@@ -250,25 +282,58 @@ export function ExitInspector({
   onVerifyIp,
   onDeleteExit,
 }: ExitInspectorProps) {
+  const t = useT()
+
+  if (collapsed) {
+    return (
+      <aside className="flex h-full w-10 shrink-0 flex-col items-center border-l border-border bg-card py-3">
+        <Button
+          size="icon"
+          variant="ghost"
+          className="h-6 w-6"
+          onClick={onToggleCollapse}
+          title={t.inspectorExpandTip}
+        >
+          <PanelRightOpen className="h-4 w-4" />
+        </Button>
+        <span className="mt-3 text-[11px] font-medium text-muted-foreground [writing-mode:vertical-rl]">
+          {t.inspectorTitle}
+        </span>
+      </aside>
+    )
+  }
+
   return (
-    <aside
-      style={{ width }}
-      className="flex h-full shrink-0 flex-col border-l border-border bg-card"
-    >
+    <aside className="flex h-full w-[384px] shrink-0 flex-col border-l border-border bg-card">
       <ScrollArea className="min-h-0 flex-1">
         {exit ? (
           <ExitInspectorForm
             key={exit.id}
             exit={exit}
             saving={saving}
+            onToggleCollapse={onToggleCollapse}
             onSaveExit={onSaveExit}
             onTogglePause={onTogglePause}
             onVerifyIp={onVerifyIp}
             onDeleteExit={onDeleteExit}
           />
         ) : (
-          <div className="p-4 text-xs text-muted-foreground">
-            请在右侧泳道选择一个固定出口，或从左侧拖入节点创建新出口。
+          <div className="flex flex-col gap-2 p-4 text-xs text-muted-foreground">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-foreground">
+                {t.inspectorTitle}
+              </span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-6 w-6"
+                onClick={onToggleCollapse}
+                title={t.inspectorCollapseTip}
+              >
+                <PanelRightClose className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            <p>{t.inspectorEmptyHint}</p>
           </div>
         )}
       </ScrollArea>

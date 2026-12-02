@@ -81,7 +81,11 @@ pub(crate) fn qualifies_challenger(
     let tier1_failback = active.origin == PathOrigin::Auto2Hop
         && cand.origin == PathOrigin::Auto1Hop
         && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 85;
-    reliability_win || throughput_win || tier1_failback
+    let custom_restore = matches!(
+        active.origin,
+        PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct
+    ) && cand.origin == PathOrigin::ManualBackup;
+    reliability_win || throughput_win || tier1_failback || custom_restore
 }
 
 #[derive(Debug, Default)]
@@ -284,6 +288,38 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             )
             .await;
         }
+    }
+}
+
+pub(crate) fn format_path_label(path: &CompiledPath) -> String {
+    if path.hops.is_empty() {
+        "DIRECT".to_owned()
+    } else {
+        path.hops
+            .iter()
+            .map(|h| h.display_name.clone())
+            .collect::<Vec<_>>()
+            .join("→")
+    }
+}
+
+pub(crate) fn apply_slot_transition(ranker: &mut ExitRankerState, slot: TimeSlot, now: u64) -> bool {
+    match ranker.last_time_slot {
+        None => {
+            ranker.last_time_slot = Some(slot);
+            false
+        }
+        Some(prev) if prev != slot => {
+            ranker.last_time_slot = Some(slot);
+            ranker.backoff_step = 0;
+            ranker.next_rank_ts = if slot == TimeSlot::T3 {
+                now.saturating_add(600)
+            } else {
+                now
+            };
+            slot == TimeSlot::T3
+        }
+        _ => false,
     }
 }
 

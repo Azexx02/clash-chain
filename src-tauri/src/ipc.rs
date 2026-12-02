@@ -111,6 +111,10 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::import_local_profile_file,
             cmd::get_node_delays,
             cmd::probe_node_delays,
+            cmd::set_excluded_relay_nodes,
+            cmd::set_subscription_excluded_nodes,
+            cmd::save_custom_proxy_groups,
+            cmd::save_workbench_boards,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         .dangerously_cast_bigints_to_number()

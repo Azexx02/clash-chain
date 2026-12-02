@@ -23,6 +23,7 @@ pub(super) fn build_chain_tray_menu(
     let tun_mode_available = crate::core::runstate::RUN_STATE.state().tun_capable();
     let version = env!("CARGO_PKG_VERSION");
     let hotkeys = super::create_hotkeys(verge_settings.hotkeys.as_deref());
+    clash_verge_i18n::sync_locale(verge_settings.language.as_deref());
     let texts = MenuTexts::new();
 
     let routing_mode = snapshot.map_or(RoutingMode::Rule, |s| s.workspace.routing.mode);
@@ -50,7 +51,7 @@ pub(super) fn build_chain_tray_menu(
         hotkeys.get("clash_mode_global").copied(),
     )?;
 
-    let outbounds_menu = build_outbounds_submenu(app_handle, snapshot, node_delays)?;
+    let outbounds_menu = build_outbounds_submenu(app_handle, &texts, snapshot, node_delays)?;
     let system_proxy = &CheckMenuItem::with_id(
         app_handle,
         MenuIds::SYSTEM_PROXY,
@@ -161,15 +162,16 @@ fn build_more_submenu(app_handle: &AppHandle, texts: &MenuTexts, version: &str) 
 
 fn build_outbounds_submenu(
     app_handle: &AppHandle,
+    texts: &MenuTexts,
     snapshot: Option<&ChainSnapshotView>,
     node_delays: &HashMap<String, u32>,
 ) -> Result<Submenu<Wry>> {
     let Some(snap) = snapshot else {
-        let placeholder = MenuItem::with_id(app_handle, "chain_loading", "配置加载中…", false, None::<&str>)?;
+        let placeholder = MenuItem::with_id(app_handle, "chain_loading", &texts.config_loading, false, None::<&str>)?;
         return Ok(Submenu::with_id_and_items(
             app_handle,
             OUTBOUNDS_SUBMENU_ID,
-            "默认出口",
+            &texts.default_outbound,
             false,
             &[&placeholder],
         )?);
@@ -183,14 +185,18 @@ fn build_outbounds_submenu(
     };
     let title = format!(
         "{} · {}",
-        if is_global { "全局出口" } else { "默认出口" },
+        if is_global {
+            &texts.global_outbound
+        } else {
+            &texts.default_outbound
+        },
         describe_outbound(snap, current_target)
     );
 
     let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::new();
     for exit in &snap.workspace.chain_exits {
         let selected = matches!(current_target, OutboundTarget::ChainExit { exit_id } if exit_id == &exit.id);
-        let status = describe_exit_status(exit.paused, snap.telemetry.get(&exit.id));
+        let status = describe_exit_status(exit.paused, snap.telemetry.get(&exit.id), texts);
         let check = CheckMenuItem::with_id(
             app_handle,
             format!("{CHAIN_EXIT_PREFIX}{}", exit.id),
@@ -205,7 +211,7 @@ fn build_outbounds_submenu(
     items.push(Box::new(CheckMenuItem::with_id(
         app_handle,
         CHAIN_DIRECT_ID,
-        "DIRECT（本地直连）",
+        &texts.direct_local,
         true,
         matches!(current_target, OutboundTarget::Direct),
         None::<&str>,
@@ -274,15 +280,15 @@ fn append_regular_node_items(
     Ok(())
 }
 
-fn describe_exit_status(paused: bool, tel: Option<&chain_outbound::ExitTelemetry>) -> String {
+fn describe_exit_status(paused: bool, tel: Option<&chain_outbound::ExitTelemetry>, texts: &MenuTexts) -> String {
     if paused {
-        return "已暂停".to_owned();
+        return texts.status_paused.to_string();
     }
     let Some(tel) = tel else {
-        return "就绪".to_owned();
+        return texts.status_ready.to_string();
     };
     if matches!(tel.state, ExitRuntimeState::Frozen { .. }) {
-        return "异常冻结".to_owned();
+        return texts.status_frozen.to_string();
     }
     if let Some(rtt) = tel.last_rtt_ms {
         return format!("{rtt}ms");
@@ -290,5 +296,5 @@ fn describe_exit_status(paused: bool, tel: Option<&chain_outbound::ExitTelemetry
     if let Some(ip) = &tel.observed_exit_ip {
         return ip.clone();
     }
-    "就绪".to_owned()
+    texts.status_ready.to_string()
 }

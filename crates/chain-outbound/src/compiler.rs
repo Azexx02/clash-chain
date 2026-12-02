@@ -3,8 +3,8 @@ use crate::dag::{CompiledPath, validate_exit_dag_with_pool};
 use crate::emit::{build_physical_proxies, emit_path_proxies, finalize_mode_2a_config, hidden_select_group};
 use crate::error::ChainError;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
-use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, OutboundTarget, RoutingMode};
-use crate::prune::build_exit_paths;
+use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, FailPolicy, OutboundTarget, RoutingMode};
+use crate::prune::build_exit_paths_with_excludes;
 use crate::rules::{collect_active_exit_ids, describe_outbound_label};
 use crate::telemetry::{AlertSeverity, CompileAlert, GlobalBypassWarning};
 use serde_yaml_ng::{Mapping, Value};
@@ -20,6 +20,7 @@ pub struct CompiledExitInfo {
     pub default_path_obj: String,
     pub relay_names: Vec<String>,
     pub relay_probes: Vec<(String, String)>,
+    pub relay_proxy_map: HashMap<(String, String), String>,
     pub paused: bool,
     pub strict_manual_only: bool,
     pub healthy: bool,
@@ -65,7 +66,7 @@ pub fn compile_workspace(
         let info = compile_single_exit(
             exit,
             pool,
-            active_exit_ids.contains(&exit.id),
+            &[],
             &mut compiled_proxies,
             &mut proxy_groups,
             &mut probe_members,
@@ -118,7 +119,7 @@ fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) 
 fn compile_single_exit(
     exit: &ChainExitConfig,
     pool: &AssetPool,
-    is_active: bool,
+    workspace_excluded: &[String],
     compiled_proxies: &mut Vec<Value>,
     proxy_groups: &mut Vec<Value>,
     probe_members: &mut Vec<String>,
@@ -140,7 +141,7 @@ fn compile_single_exit(
         return empty_unhealthy_exit(exit, selector_group);
     };
 
-    let paths = build_exit_paths(exit, pool);
+    let paths = build_exit_paths_with_excludes(exit, pool, workspace_excluded);
     if paths.is_empty() {
         alerts.push(CompileAlert {
             code: "EXIT_NO_PATHS".to_owned(),
@@ -160,15 +161,19 @@ fn compile_single_exit(
     let mut relay_names_seen = HashSet::new();
     let mut relay_names = Vec::new();
     let mut relay_probes = Vec::new();
+    let mut relay_proxy_map = HashMap::new();
     for path in &paths {
         emit_path_proxies(path, exit_phys, pool, compiled_proxies);
         path_objs.push(path.obj_name.clone());
-        if is_active {
-            probe_members.push(path.obj_name.clone());
-        }
+        // Include all healthy exits in _co.probe_sel so manual IP verify / scan works even for dormant exits.
+        probe_members.push(path.obj_name.clone());
         for hop in &path.hops {
             if let Some(hop_phys) = pool.find_node(hop) {
                 let effective = hop_phys.effective_proxy_name().to_owned();
+                relay_proxy_map.insert(
+                    (hop_phys.source_id.clone(), hop_phys.fingerprint.clone()),
+                    effective.clone(),
+                );
                 if relay_names_seen.insert(effective.clone()) {
                     relay_names.push(effective.clone());
                     relay_probes.push((hop_phys.entry_domain.clone(), effective));
@@ -176,9 +181,7 @@ fn compile_single_exit(
             }
         }
     }
-    if is_active {
-        probe_members.extend(relay_names.iter().cloned());
-    }
+    probe_members.extend(relay_names.iter().cloned());
 
     let default_path_obj = path_objs.first().cloned().unwrap_or_else(|| "REJECT".to_owned());
     proxy_groups.push(hidden_select_group(&selector_group, &path_objs));
@@ -192,6 +195,7 @@ fn compile_single_exit(
         default_path_obj,
         relay_names,
         relay_probes,
+        relay_proxy_map,
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: true,
@@ -208,6 +212,7 @@ fn empty_unhealthy_exit(exit: &ChainExitConfig, selector_group: String) -> Compi
         default_path_obj: "REJECT".to_owned(),
         relay_names: Vec::new(),
         relay_probes: Vec::new(),
+        relay_proxy_map: HashMap::new(),
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: false,
@@ -235,6 +240,24 @@ fn detect_global_bypass_warning(
                 differs.then(|| claim.name.clone())
             }
             ClaimTarget::RegularNode { .. } => None,
+            ClaimTarget::CustomGroup { group_id } => {
+                let refs_other_exit = workspace
+                    .custom_groups
+                    .iter()
+                    .find(|g| &g.id == group_id)
+                    .is_some_and(|group| {
+                        group.exit_ids.iter().any(|eid| {
+                            !matches!(
+                                &workspace.routing.global_outbound,
+                                OutboundTarget::ChainExit { exit_id: g } if g == eid
+                            )
+                        })
+                    });
+                (claim.fail_policy == FailPolicy::FailClosed || refs_other_exit).then(|| claim.name.clone())
+            }
+            ClaimTarget::SourceGroup { .. } => {
+                (claim.fail_policy == FailPolicy::FailClosed).then(|| claim.name.clone())
+            }
         })
         .collect();
     if bypassed.is_empty() {

@@ -60,6 +60,9 @@ async fn resolve_setup() {
     resolve_dock_show().await;
     init_startup_script().await;
     init_service_manager().await;
+    crate::core::chain_runtime::ChainRuntimeService::global()
+        .load_workspace_early()
+        .await;
     let config_initialized = init_verge_config_before_window().await;
     init_window().await;
     feat::reconcile_startup_tun_availability().await;

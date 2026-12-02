@@ -1,4 +1,3 @@
-use crate::budget::ExitRankerState;
 use crate::compiler::CompiledExitInfo;
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
@@ -32,6 +31,16 @@ impl TimeSlot {
             13..=18 => Self::T2,
             _ => Self::T3,
         }
+    }
+
+    #[must_use]
+    pub fn from_unix_and_offset(unix_secs: u64, utc_offset_secs: i32) -> Self {
+        let shifted = i64::try_from(unix_secs)
+            .unwrap_or(i64::MAX / 2)
+            .saturating_add(i64::from(utc_offset_secs));
+        let sec_of_day = shifted.rem_euclid(86_400);
+        let hour = u8::try_from(sec_of_day / 3600).unwrap_or(0);
+        Self::from_hour(hour)
     }
 }
 
@@ -100,6 +109,8 @@ pub struct EnvHistoryBucket {
     pub slots: HashMap<TimeSlot, HashMap<String, PathPriorRecord>>,
     pub all_day: HashMap<String, PathPriorRecord>,
     pub last_updated_ts: u64,
+    #[serde(default)]
+    pub anchor_utc_offset_secs: Option<i32>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -121,6 +132,32 @@ impl HistoryStore {
         observed_ip: Option<&str>,
         now: u64,
     ) {
+        self.record_sample_with_offset(
+            env_fp,
+            slot,
+            None,
+            path_id,
+            ok,
+            throughput_kbps,
+            ttfb_ms,
+            observed_ip,
+            now,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_sample_with_offset(
+        &mut self,
+        env_fp: &str,
+        slot: TimeSlot,
+        utc_offset_secs: Option<i32>,
+        path_id: &str,
+        ok: bool,
+        throughput_kbps: u32,
+        ttfb_ms: u32,
+        observed_ip: Option<&str>,
+        now: u64,
+    ) {
         if !self.envs.contains_key(env_fp)
             && self.envs.len() >= MAX_ENV_ENTRIES
             && let Some(oldest_key) = self
@@ -133,6 +170,9 @@ impl HistoryStore {
         }
 
         let bucket = self.envs.entry(env_fp.to_owned()).or_default();
+        if bucket.anchor_utc_offset_secs.is_none() {
+            bucket.anchor_utc_offset_secs = utc_offset_secs;
+        }
         bucket.last_updated_ts = now;
         bucket
             .slots
@@ -146,6 +186,20 @@ impl HistoryStore {
             .entry(path_id.to_owned())
             .or_default()
             .record(ok, throughput_kbps, ttfb_ms, observed_ip, now);
+    }
+
+    #[must_use]
+    pub fn resolve_slot_for_env(
+        &self,
+        env_fp: &str,
+        now_unix_secs: u64,
+        current_local_hour: u8,
+        current_offset_secs: i32,
+    ) -> TimeSlot {
+        match self.envs.get(env_fp).and_then(|b| b.anchor_utc_offset_secs) {
+            Some(anchor) if anchor != current_offset_secs => TimeSlot::from_unix_and_offset(now_unix_secs, anchor),
+            _ => TimeSlot::from_hour(current_local_hour),
+        }
     }
 
     #[must_use]
@@ -221,9 +275,14 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
     }
 
     pub(crate) async fn current_slot_env(&self, exit_fingerprint: &str) -> (TimeSlot, String) {
-        let slot = TimeSlot::from_hour(self.clock.local_hour());
         let net_id = self.network_id.read().await.clone();
         let env_fp = compute_env_fingerprint(&net_id, exit_fingerprint);
+        let slot = self.history.read().await.resolve_slot_for_env(
+            &env_fp,
+            self.clock.now_unix_secs(),
+            self.clock.local_hour(),
+            self.clock.utc_offset_secs(),
+        );
         (slot, env_fp)
     }
 
@@ -247,7 +306,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .unwrap_or(0)
     }
 
-    pub(crate) async fn sort_auto1_by_prior(&self, paths: &mut [CompiledPath], exit_fingerprint: &str, now: u64) {
+    pub(crate) async fn sort_paths_by_prior(&self, paths: &mut [CompiledPath], exit_fingerprint: &str, now: u64) {
         let (slot, env_fp) = self.current_slot_env(exit_fingerprint).await;
         let hist = self.history.read().await;
         paths.sort_by(|a, b| {
@@ -269,9 +328,11 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         now: u64,
     ) {
         let (slot, env_fp) = self.current_slot_env(exit_fingerprint).await;
-        self.history.write().await.record_sample(
+        let offset = self.clock.utc_offset_secs();
+        self.history.write().await.record_sample_with_offset(
             &env_fp,
             slot,
+            Some(offset),
             path_id,
             ok,
             throughput_kbps,
@@ -279,25 +340,5 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             observed_ip,
             now,
         );
-    }
-}
-
-pub(crate) fn apply_slot_transition(ranker: &mut ExitRankerState, slot: TimeSlot, now: u64) -> bool {
-    match ranker.last_time_slot {
-        None => {
-            ranker.last_time_slot = Some(slot);
-            false
-        }
-        Some(prev) if prev != slot => {
-            ranker.last_time_slot = Some(slot);
-            ranker.backoff_step = 0;
-            ranker.next_rank_ts = if slot == TimeSlot::T3 {
-                now.saturating_add(600)
-            } else {
-                now
-            };
-            slot == TimeSlot::T3
-        }
-        _ => false,
     }
 }

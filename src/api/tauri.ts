@@ -1,5 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
+import type { ScanProgress } from '@/api/bindings'
+
 interface CommandFailureShape {
   code?: string | null
   detail?: unknown
@@ -57,4 +59,12 @@ export async function subscribeAppEvents(
       unlisten()
     }
   }
+}
+
+export function subscribeScanProgress(
+  handler: (progress: ScanProgress) => void,
+): Promise<() => void> {
+  return listen<ScanProgress>('chain://scan-progress', (event) => {
+    handler(event.payload)
+  })
 }

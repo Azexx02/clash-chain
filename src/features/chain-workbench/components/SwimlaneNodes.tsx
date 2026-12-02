@@ -1,243 +1,331 @@
-import { Handle, type Node, type NodeProps, Position } from '@xyflow/react'
+import type { NodeProps } from '@xyflow/react'
 import {
-  FolderTree,
+  ChevronDown,
+  ChevronRight,
   Laptop,
   Lock,
   Package,
+  Pause,
   Server,
-  SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 
-import type { ExitRuntimeState, NodeRef } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
-import type {
-  ExitNodeData,
-  LocalDirectNodeData,
-  RelayNodeData,
+import {
+  NodeFourWayHandles,
+  PackageChildHandles,
+} from '@/features/chain-workbench/components/ProximityHandles'
+import {
+  type ExitNodeData,
+  type LocalDirectNodeData,
+  type PackageGroupNodeData,
+  type PackageMemberNodeData,
+  type RelayNodeData,
+  SWIMLANE_CHILD_HEIGHT,
+  SWIMLANE_COL_WIDTH,
+  SWIMLANE_EXIT_WIDTH,
+  SWIMLANE_NODE_HEIGHT,
 } from '@/features/chain-workbench/layout'
 import { cn } from '@/lib/utils'
+import { useT } from '@/locales/messages'
 import { useExitTelemetry, useNodeDelay } from '@/stores/telemetryStore'
 
-export const LocalDirectNode = memo(function LocalDirectNode({
-  selected: _selected,
-}: NodeProps<Node<LocalDirectNodeData, 'localDirect'>>) {
+export const PackageGroupBackdropNode = memo(function PackageGroupBackdropNode({
+  data,
+}: NodeProps & { data: PackageGroupNodeData }) {
   return (
-    <div className="w-60 rounded-lg border border-dashed border-primary/50 bg-card px-3 py-2.5 shadow-xs">
+    <div
+      style={{ width: data.width, height: data.height }}
+      className="pointer-events-none rounded-xl border border-primary/35 bg-primary/[0.04]"
+    />
+  )
+})
+
+export const LocalDirectNode = memo(function LocalDirectNode({
+  id,
+  data,
+  positionAbsoluteX,
+  positionAbsoluteY,
+  width,
+  height,
+}: NodeProps & { data: LocalDirectNodeData }) {
+  const t = useT()
+  const connected = useMemo(
+    () => new Set(data.connectedHandles),
+    [data.connectedHandles],
+  )
+  return (
+    <div
+      onDragStart={(e) => e.preventDefault()}
+      className="relative w-60 select-none rounded-lg border border-dashed border-border bg-background/95 px-3 py-2.5 shadow-xs"
+    >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Laptop className="h-4 w-4 text-primary" />
-          <span className="text-xs font-semibold text-foreground">
-            本机直连入口 (0跳)
-          </span>
+        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <Laptop className="h-3.5 w-3.5 text-primary" />
+          <span>{t.localDirectTitle}</span>
         </div>
-        <Badge variant="outline">Direct</Badge>
+        <Badge variant="outline" className="text-[10px]">
+          {t.localDirectBadge}
+        </Badge>
       </div>
       <p className="mt-1 text-[11px] text-muted-foreground">
-        拖线至右侧出口，声明手动 0 跳直连
+        {t.localDirectHint}
       </p>
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!h-2.5 !w-2.5 !border-background !bg-primary"
+      <NodeFourWayHandles
+        nodeId={id}
+        absX={positionAbsoluteX}
+        absY={positionAbsoluteY}
+        width={width ?? SWIMLANE_COL_WIDTH}
+        height={height ?? SWIMLANE_NODE_HEIGHT}
+        showLeft={false}
+        showRight={true}
+        allowIncoming={false}
+        allowOutgoing={true}
+        connectedHandles={connected}
       />
     </div>
   )
 })
 
-function RelayKindIcon({ kind }: { kind: RelayNodeData['sourceKind'] }) {
-  if (kind === 'subscription') {
-    return <Package className="h-3.5 w-3.5 shrink-0 text-primary" />
-  }
-  if (kind === 'group') {
-    return <FolderTree className="h-3.5 w-3.5 shrink-0 text-primary" />
-  }
-  return <Server className="h-3.5 w-3.5 shrink-0 text-foreground" />
-}
-
-function PhysicalDelayBadge({ nodeRef }: { nodeRef: NodeRef }) {
-  const delay = useNodeDelay(nodeRef.sourceId, nodeRef.fingerprint)
-  if (delay === undefined) {
-    return null
-  }
-  if (delay === null) {
-    return (
-      <Badge variant="destructive" className="shrink-0 font-mono text-[10px]">
-        超时
-      </Badge>
-    )
-  }
-  const variant =
-    delay < 150 ? 'success' : delay < 350 ? 'warning' : 'destructive'
+function renderDelayBadge(delayMs: number | null) {
+  if (delayMs === null) return null
+  const tone =
+    delayMs < 150
+      ? 'text-success'
+      : delayMs < 350
+        ? 'text-warning'
+        : 'text-destructive'
   return (
-    <Badge variant={variant} className="shrink-0 font-mono text-[10px]">
-      {delay}ms
-    </Badge>
+    <span className={cn('shrink-0 font-mono text-[10px] tabular-nums', tone)}>
+      {delayMs}ms
+    </span>
   )
 }
 
 export const RelayCapsuleNode = memo(function RelayCapsuleNode({
+  id,
   data,
-}: NodeProps<Node<RelayNodeData, 'relayNode'>>) {
-  const isPhysical = data.sourceKind === 'node'
-  const totalCount = data.memberCount ?? 0
-  const excludedCount = data.excludedCount ?? 0
-  const activeCount = Math.max(0, totalCount - excludedCount)
+  positionAbsoluteX,
+  positionAbsoluteY,
+  width,
+  height,
+}: NodeProps & { data: RelayNodeData }) {
+  const t = useT()
+  const isNode = data.sourceKind === 'node'
+  const delayMs = useNodeDelay(
+    data.nodeRef?.sourceId ?? '',
+    data.nodeRef?.fingerprint ?? '',
+  )
+  const connected = useMemo(
+    () => new Set(data.connectedHandles),
+    [data.connectedHandles],
+  )
 
   return (
     <div
+      data-ctx="relay"
+      data-expand-key={isNode ? '' : data.expandKey}
+      data-tier={String(data.tier)}
+      data-source-key={data.sourceKey}
+      onDragStart={(e) => e.preventDefault()}
       className={cn(
-        'w-60 rounded-lg border bg-card px-3 py-2 shadow-xs',
-        isPhysical ? 'border-border' : 'border-primary/40 bg-primary/5',
+        'relative w-60 select-none rounded-lg border px-3 py-2.5 shadow-xs transition-colors',
+        isNode
+          ? 'border-border bg-card'
+          : 'border-primary/40 bg-card hover:border-primary/70',
       )}
     >
-      {data.tier === 2 && isPhysical && (
-        <Handle
-          type="target"
-          position={Position.Left}
-          className="!h-2.5 !w-2.5 !border-background !bg-primary"
-        />
-      )}
       <div className="flex items-start justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          <RelayKindIcon kind={data.sourceKind} />
+          {!isNode && data.onToggleExpand ? (
+            <button
+              type="button"
+              onClick={() => data.onToggleExpand?.(data.expandKey)}
+              className="nodrag rounded p-0.5 text-primary hover:bg-primary/15"
+              title={data.expanded ? t.collapsePkgTip : t.expandPkgTip}
+            >
+              {data.expanded ? (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </button>
+          ) : isNode ? (
+            <Server className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <Package className="h-3.5 w-3.5 shrink-0 text-primary" />
+          )}
           <span className="truncate text-xs font-medium text-foreground">
             {data.label}
           </span>
         </div>
+
         <div className="flex shrink-0 items-center gap-1">
-          {isPhysical && data.nodeRef && (
-            <PhysicalDelayBadge nodeRef={data.nodeRef} />
-          )}
-          {!isPhysical && data.memberCount !== undefined && (
-            <Badge variant="outline" className="text-[10px]">
-              {excludedCount > 0 ? `${activeCount}/${totalCount}` : totalCount}
+          {isNode && data.nodeRef ? renderDelayBadge(delayMs ?? null) : null}
+          {!isNode && data.memberCount !== undefined ? (
+            <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+              {data.memberCount}
             </Badge>
-          )}
-          {!isPhysical && data.onEditExclude && (
+          ) : null}
+          {data.removable && data.onRemove ? (
             <button
               type="button"
-              className="nodrag rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              onClick={() => data.onEditExclude?.(data.tier, data.sourceKey)}
-              title="管理排除节点"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-            </button>
-          )}
-          {data.removable && data.onRemove && (
-            <button
-              type="button"
-              className="nodrag rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-destructive"
               onClick={() => data.onRemove?.(data.tier, data.sourceKey)}
-              title="从中继池移除"
+              className="nodrag rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              title={t.removeFromPoolTip}
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          )}
+          ) : null}
         </div>
       </div>
+
       <p className="mt-1 truncate text-[11px] text-muted-foreground">
         {data.subtitle}
       </p>
-      {isPhysical && (
-        <Handle
-          type="source"
-          position={Position.Right}
-          className="!h-2.5 !w-2.5 !border-background !bg-primary"
-        />
-      )}
+
+      <NodeFourWayHandles
+        nodeId={id}
+        absX={positionAbsoluteX}
+        absY={positionAbsoluteY}
+        width={width ?? SWIMLANE_COL_WIDTH}
+        height={height ?? SWIMLANE_NODE_HEIGHT}
+        showLeft={true}
+        showRight={true}
+        allowIncoming={true}
+        allowOutgoing={true}
+        connectedHandles={connected}
+      />
     </div>
   )
 })
 
-function stateSummary(state: ExitRuntimeState | undefined): {
-  label: string
-  variant: 'success' | 'warning' | 'destructive' | 'secondary' | 'default'
-} {
-  if (!state) {
-    return { label: '待同步', variant: 'secondary' }
-  }
-  switch (state.kind) {
-    case 'dormant':
-      return { label: '休眠', variant: 'secondary' }
-    case 'coldStart':
-      return { label: '冷启动', variant: 'default' }
-    case 'autoSteady':
-      return { label: '自动稳态', variant: 'success' }
-    case 'manualRunning':
-      return state.degraded
-        ? { label: '备选接管', variant: 'warning' }
-        : { label: '手动主路', variant: 'success' }
-    case 'paused':
-      return { label: '已暂停', variant: 'secondary' }
-    case 'rebuilding':
-      return { label: '重建中', variant: 'default' }
-    case 'degradedGuard':
-      return { label: 'Guard 降级', variant: 'warning' }
-    case 'frozen':
-      return { label: '故障冻结', variant: 'destructive' }
-  }
-}
-
-export const ExitSwimlaneNode = memo(function ExitSwimlaneNode({
+export const PackageMemberNode = memo(function PackageMemberNode({
+  id,
   data,
-}: NodeProps<Node<ExitNodeData, 'exitNode'>>) {
-  const telemetry = useExitTelemetry(data.exitId)
-  const badge = stateSummary(telemetry?.state)
-  const ipText =
-    telemetry?.observedExitIp ?? telemetry?.baselineExitIp ?? '未验出'
-  const rttText =
-    telemetry?.lastRttMs != null ? `${telemetry.lastRttMs} ms` : '—'
-  const tpText =
-    telemetry?.lastThroughputKbps != null
-      ? telemetry.lastThroughputKbps >= 1024
-        ? `${(telemetry.lastThroughputKbps / 1024).toFixed(1)} Mbps`
-        : `${telemetry.lastThroughputKbps} Kbps`
-      : null
+  positionAbsoluteX,
+  positionAbsoluteY,
+  height,
+}: NodeProps & { data: PackageMemberNodeData }) {
+  const t = useT()
+  const delayMs = useNodeDelay(data.nodeRef.sourceId, data.nodeRef.fingerprint)
+  const connected = useMemo(
+    () => new Set(data.connectedHandles),
+    [data.connectedHandles],
+  )
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      className={cn(
-        'nodrag w-64 cursor-pointer rounded-lg border bg-card px-3.5 py-3 text-left transition-colors',
-        data.selected
-          ? 'border-primary ring-2 ring-primary/30'
-          : 'border-border hover:border-primary/50',
-      )}
-      onClick={() => data.onSelect?.(data.exitId)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          data.onSelect?.(data.exitId)
-        }
-      }}
+      onDragStart={(e) => e.preventDefault()}
+      className="relative w-[216px] select-none rounded-md border border-border/80 border-l-2 border-l-primary/70 bg-background/95 px-2.5 py-1.5 shadow-2xs"
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        className="!h-2.5 !w-2.5 !border-background !bg-primary"
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="truncate text-[11px] font-medium text-foreground">
+          {data.label}
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          {renderDelayBadge(delayMs ?? null)}
+          {data.onRemoveMember ? (
+            <button
+              type="button"
+              onClick={() =>
+                data.onRemoveMember?.(
+                  data.tier,
+                  data.packageKey,
+                  data.nodeRef.fingerprint,
+                )
+              }
+              className="nodrag rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              title={t.removePkgMemberTip}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <p className="truncate text-[10px] text-muted-foreground">
+        {data.subtitle}
+      </p>
+      <PackageChildHandles
+        nodeId={id}
+        packageKey={data.packageKey}
+        absX={positionAbsoluteX}
+        absY={positionAbsoluteY}
+        height={height ?? SWIMLANE_CHILD_HEIGHT}
+        connectedHandles={connected}
       />
-      <div className="flex items-start justify-between gap-2">
+    </div>
+  )
+})
+
+export const ExitSwimlaneNode = memo(function ExitSwimlaneNode({
+  id,
+  data,
+  positionAbsoluteX,
+  positionAbsoluteY,
+  width,
+  height,
+}: NodeProps & { data: ExitNodeData }) {
+  const t = useT()
+  const telemetry = useExitTelemetry(data.exitId)
+  const connected = useMemo(
+    () => new Set(data.connectedHandles),
+    [data.connectedHandles],
+  )
+  const statusText = !data.hasManual
+    ? t.exitStatusAuto
+    : data.hasAnchoredStart
+      ? t.exitStatusManualAnchored
+      : t.exitStatusSegmentBound
+
+  return (
+    <div
+      onClick={() => data.onSelect?.(data.exitId)}
+      onDragStart={(e) => e.preventDefault()}
+      className={cn(
+        'relative w-64 cursor-pointer select-none rounded-lg border px-3 py-2.5 shadow-xs transition-all',
+        data.selected
+          ? 'border-primary bg-primary/5 ring-1 ring-primary/40'
+          : 'border-border bg-card hover:border-primary/40',
+        data.paused && 'opacity-65',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <Lock className="h-3.5 w-3.5 shrink-0 text-primary" />
           <span className="truncate text-xs font-semibold text-foreground">
             {data.displayName}
           </span>
         </div>
-        <Badge variant={badge.variant}>{badge.label}</Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {renderDelayBadge(telemetry?.lastRttMs ?? null)}
+          {data.paused ? (
+            <Badge variant="secondary" className="gap-1 text-[10px]">
+              <Pause className="h-2.5 w-2.5" />
+              {t.pausedBadge}
+            </Badge>
+          ) : null}
+        </div>
       </div>
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-        <span className="truncate">{data.entryDomain || '直连落地'}</span>
-        <span className="font-mono">{ipText}</span>
-      </div>
-      <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-        <span>{data.hasManual ? '手动编排模式' : '全自动优选'}</span>
-        <span className="font-mono">
-          {tpText ? `${rttText} · ${tpText}` : rttText}
-        </span>
-      </div>
+
+      <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+        {data.entryDomain}
+      </p>
+      <p className="mt-1 text-[11px] text-muted-foreground">{statusText}</p>
+
+      <NodeFourWayHandles
+        nodeId={id}
+        absX={positionAbsoluteX}
+        absY={positionAbsoluteY}
+        width={width ?? SWIMLANE_EXIT_WIDTH}
+        height={height ?? SWIMLANE_NODE_HEIGHT}
+        showLeft={true}
+        showRight={false}
+        allowIncoming={true}
+        allowOutgoing={false}
+        connectedHandles={connected}
+      />
     </div>
   )
 })

@@ -1,230 +1,278 @@
+import { MarkerType } from '@xyflow/react'
+
 import type {
   ChainExit,
   ExitTelemetry,
-  ManualPathSpec,
-  NodeRef,
-  RelaySourceItem,
+  ManualEdgePriority,
+  RelayPoolConfig,
+  SubscriptionSummary,
 } from '@/api/chain'
 import {
-  LOCAL_DIRECT_NODE_ID,
-  type LayoutCallbacks,
-  type WorkbenchEdge,
-  exitCanvasNodeId,
-  isSameNodeRef,
-  relayCanvasNodeId,
+  isCollapsedPackageEndpoint,
+  resolveActiveChainIds,
+  resolveActiveSegmentCategory,
+} from '@/features/chain-workbench/activeChain'
+import type {
+  RouteEdgeCategory,
+  WorkbenchEdge,
 } from '@/features/chain-workbench/layout'
+import {
+  exitCanvasNodeId,
+  LOCAL_DIRECT_NODE_ID,
+  resolveEndpointNodeId,
+} from '@/features/chain-workbench/swimlaneItems'
+import { type MessageMap, getT } from '@/locales/messages'
 
-function formatEdgeMetrics(tel?: ExitTelemetry): string {
-  if (!tel) {
-    return ''
-  }
-  const parts: string[] = []
-  if (tel.lastRttMs !== null) {
-    parts.push(`${tel.lastRttMs}ms`)
-  }
-  if (tel.lastThroughputKbps !== null) {
-    parts.push(
-      tel.lastThroughputKbps >= 1024
-        ? `${(tel.lastThroughputKbps / 1024).toFixed(1)} Mbps`
-        : `${tel.lastThroughputKbps} Kbps`,
-    )
-  }
-  return parts.join(' · ')
+export interface EdgeBuildCallbacks {
+  onDeleteEdge?: (edgeIds: string[]) => void
+  onTogglePriority?: (
+    edgeIds: string[],
+    nextPriority: ManualEdgePriority,
+  ) => void
 }
 
-function resolveManualHopNodeId(
-  exit: ChainExit,
-  hop: NodeRef,
-  preferredTier: 1 | 2,
-): string {
-  const item: RelaySourceItem = { kind: 'node', node: hop }
-  if (exit.relayPool.tierMode !== 'split2_tier') {
-    return relayCanvasNodeId(1, item)
-  }
-  const t1Has = exit.relayPool.tier1Sources.some(
-    (src) => src.kind === 'node' && isSameNodeRef(src.node, hop),
-  )
-  const t2Has = exit.relayPool.tier2Sources.some(
-    (src) => src.kind === 'node' && isSameNodeRef(src.node, hop),
-  )
-  if (preferredTier === 2 || (t2Has && !t1Has)) {
-    return relayCanvasNodeId(2, item)
-  }
-  return relayCanvasNodeId(1, item)
-}
-
-function appendManualSpecEdges(
-  out: WorkbenchEdge[],
-  exit: ChainExit,
-  spec: ManualPathSpec,
-  variant: 'primary' | 'backup',
-  routeSlot: string,
-  labelPrefix: string,
-  metricsSuffix: string,
-  callbacks: LayoutCallbacks,
-): void {
-  const exitId = exitCanvasNodeId(exit.id)
-  const withMetrics = (base: string) =>
-    metricsSuffix ? `${base} · ${metricsSuffix}` : base
-
-  const mkEdge = (
-    edgeId: string,
-    source: string,
-    target: string,
-    label: string,
-    showActions: boolean,
-  ): WorkbenchEdge => ({
-    id: edgeId,
-    source,
-    target,
-    type: 'routeEdge',
-    data: {
-      variant,
-      label,
-      routeSlot,
-      showActions,
-      onPromote: callbacks.onPromoteRoute,
-      onDelete: callbacks.onDeleteRoute,
-    },
-  })
-
-  if (spec.hops.length === 0) {
-    out.push(
-      mkEdge(
-        `${routeSlot}:direct`,
-        LOCAL_DIRECT_NODE_ID,
-        exitId,
-        withMetrics(`${labelPrefix} · 0跳直连`),
-        true,
-      ),
-    )
-    return
-  }
-  if (spec.hops.length === 1 && spec.hops[0]) {
-    const hopId = resolveManualHopNodeId(exit, spec.hops[0], 1)
-    out.push(
-      mkEdge(
-        `${routeSlot}:h1`,
-        hopId,
-        exitId,
-        withMetrics(`${labelPrefix} · 1跳中继`),
-        true,
-      ),
-    )
-    return
-  }
-  if (spec.hops.length === 2 && spec.hops[0] && spec.hops[1]) {
-    const hop1Id = resolveManualHopNodeId(exit, spec.hops[0], 1)
-    const hop2Id = resolveManualHopNodeId(
-      exit,
-      spec.hops[1],
-      exit.relayPool.tierMode === 'split2_tier' ? 2 : 1,
-    )
-    out.push(
-      mkEdge(
-        `${routeSlot}:h1`,
-        hop1Id,
-        hop2Id,
-        `${labelPrefix} · 第1跳`,
-        false,
-      ),
-    )
-    out.push(
-      mkEdge(
-        `${routeSlot}:h2`,
-        hop2Id,
-        exitId,
-        withMetrics(`${labelPrefix} · 2跳到达`),
-        true,
-      ),
-    )
+function categoryStrokeColor(category: RouteEdgeCategory): string {
+  switch (category) {
+    case 'priority':
+      return 'var(--warning)'
+    case 'custom':
+      return 'var(--primary)'
+    case 'auto':
+      return 'var(--success)'
   }
 }
 
 export function buildWorkbenchEdges(
-  exits: ChainExit[],
+  boardExits: ChainExit[],
   selectedExitId: string | null,
-  telemetryByExit: Record<string, ExitTelemetry>,
-  callbacks: LayoutCallbacks = {},
+  relayPool: RelayPoolConfig,
+  telemetry: ExitTelemetry | null,
+  subscriptions: SubscriptionSummary[],
+  expandedCapsules: ReadonlySet<string>,
+  callbacks: EdgeBuildCallbacks = {},
+  workspaceExcluded?: ReadonlySet<string>,
+  t: MessageMap = getT(),
 ): WorkbenchEdge[] {
-  const selectedId = selectedExitId ?? exits[0]?.id ?? null
+  const selectedExit =
+    boardExits.find((e) => e.id === selectedExitId) ?? boardExits[0] ?? null
+  if (!selectedExit) return []
+
+  const exitIdStr = exitCanvasNodeId(selectedExit.id)
   const edges: WorkbenchEdge[] = []
-
-  for (const exit of exits) {
-    const target = exitCanvasNodeId(exit.id)
-    const isSelected = exit.id === selectedId
-    const hasManual =
-      exit.manualRoute.primary !== null || exit.manualRoute.backups.length > 0
-    const tel = telemetryByExit[exit.id]
-    const metrics = formatEdgeMetrics(tel)
-
-    if (!hasManual) {
-      const hopSummary =
-        tel && tel.activeHops.length > 0
-          ? `自动 · ${tel.activeHops.join('→')}`
-          : '自动最优'
-      const label = exit.paused
-        ? '已暂停'
-        : metrics
-          ? `${hopSummary} · ${metrics}`
-          : hopSummary
-      edges.push({
-        id: `auto:${exit.id}`,
-        source: LOCAL_DIRECT_NODE_ID,
-        target,
-        type: 'routeEdge',
-        animated: !exit.paused,
-        data: {
-          variant: 'auto',
-          label,
-          routeSlot: 'auto',
-          showActions: false,
-        },
-      })
-      continue
+  const manualPairSet = new Set<string>()
+  const activeChain = resolveActiveChainIds(
+    selectedExit,
+    relayPool,
+    telemetry,
+    subscriptions,
+    expandedCapsules,
+    workspaceExcluded,
+  )
+  const activePairSet = new Set<string>()
+  if (activeChain) {
+    for (let i = 0; i < activeChain.length - 1; i += 1) {
+      const u = activeChain[i]
+      const v = activeChain[i + 1]
+      if (u && v && u !== v) activePairSet.add(`${u}->${v}`)
     }
+  }
 
-    if (!isSelected) {
-      edges.push({
-        id: `summary:${exit.id}`,
-        source: LOCAL_DIRECT_NODE_ID,
-        target,
-        type: 'routeEdge',
-        data: {
-          variant: 'primary',
-          label: metrics ? `手动路由 · ${metrics}` : '手动路由 (点击查看)',
-          routeSlot: 'summary',
-          showActions: false,
-        },
-      })
-      continue
-    }
+  interface VisualGroup {
+    source: string
+    target: string
+    sourceHandle: string
+    targetHandle: string
+    edgeIds: string[]
+    hasPriority: boolean
+    hasCollapsedChild: boolean
+  }
+  const grouped = new Map<string, VisualGroup>()
 
-    if (exit.manualRoute.primary) {
-      const primaryActive = tel?.activeOrigin !== 'manual_backup'
-      appendManualSpecEdges(
-        edges,
-        exit,
-        exit.manualRoute.primary,
-        'primary',
-        'primary',
-        '主路径',
-        primaryActive ? metrics : '',
-        callbacks,
+  for (const edge of selectedExit.manualRoute.edges) {
+    const source = resolveEndpointNodeId(
+      edge.from,
+      selectedExit,
+      relayPool,
+      subscriptions,
+      expandedCapsules,
+      true,
+      workspaceExcluded,
+    )
+    const target = resolveEndpointNodeId(
+      edge.to,
+      selectedExit,
+      relayPool,
+      subscriptions,
+      expandedCapsules,
+      true,
+      workspaceExcluded,
+    )
+    if (!source || !target || source === target) continue
+    const sourceHandle = edge.sourceHandle ?? 'right'
+    const targetHandle = edge.targetHandle ?? 'left'
+    const viaCollapsed =
+      isCollapsedPackageEndpoint(
+        edge.from,
+        relayPool,
+        selectedExit,
+        subscriptions,
+        expandedCapsules,
+        workspaceExcluded,
+      ) ||
+      isCollapsedPackageEndpoint(
+        edge.to,
+        relayPool,
+        selectedExit,
+        subscriptions,
+        expandedCapsules,
+        workspaceExcluded,
       )
+    const isPrio = edge.priority === 'priority'
+    const groupKey = `${source}|${sourceHandle}|${target}|${targetHandle}`
+    const existing = grouped.get(groupKey)
+    if (existing) {
+      existing.edgeIds.push(edge.id)
+      existing.hasPriority = existing.hasPriority || isPrio
+      existing.hasCollapsedChild = existing.hasCollapsedChild || viaCollapsed
+    } else {
+      grouped.set(groupKey, {
+        source,
+        target,
+        sourceHandle,
+        targetHandle,
+        edgeIds: [edge.id],
+        hasPriority: isPrio,
+        hasCollapsedChild: viaCollapsed,
+      })
     }
-    exit.manualRoute.backups.forEach((backup, idx) => {
-      appendManualSpecEdges(
-        edges,
-        exit,
-        backup,
-        'backup',
-        `backup:${idx}`,
-        `B${idx + 1}`,
-        '',
-        callbacks,
-      )
+  }
+
+  for (const [groupKey, group] of grouped) {
+    const pairKey = `${group.source}->${group.target}`
+    manualPairSet.add(pairKey)
+    const count = group.edgeIds.length
+    const priority: ManualEdgePriority = group.hasPriority
+      ? 'priority'
+      : 'backup'
+    const category: RouteEdgeCategory =
+      priority === 'priority' ? 'priority' : 'custom'
+    const label = !group.hasCollapsedChild
+      ? priority === 'priority'
+        ? `★ ${t.edgePriority}`
+        : t.edgeCustom
+      : priority === 'priority'
+        ? `${t.edgePriorityPkgPrefix}${count}${t.edgePkgCountSuffix}`
+        : `${t.edgeCustomPkgPrefix}${count}${t.edgePkgCountSuffix}`
+    edges.push({
+      id:
+        count === 1
+          ? `manual:${group.edgeIds[0]}`
+          : `manual-bundle:${groupKey}`,
+      source: group.source,
+      target: group.target,
+      sourceHandle: group.sourceHandle,
+      targetHandle: group.targetHandle,
+      type: 'routeEdge',
+      selectable: true,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 15,
+        height: 15,
+        color: categoryStrokeColor(category),
+      },
+      data: {
+        variant: 'manual',
+        category,
+        priority,
+        isActiveRoute: activePairSet.has(pairKey),
+        edgeIds: group.edgeIds,
+        label,
+        deletable: true,
+        onDelete: callbacks.onDeleteEdge,
+        onTogglePriority: callbacks.onTogglePriority,
+      },
     })
   }
+
+  if (selectedExit.paused) return edges
+
+  if (activeChain) {
+    const latencySuffix =
+      telemetry?.lastRttMs != null
+        ? ` · ${Math.round(telemetry.lastRttMs)}ms`
+        : ''
+    for (let idx = 0; idx < activeChain.length - 1; idx += 1) {
+      const src = activeChain[idx]
+      const dst = activeChain[idx + 1]
+      if (!src || !dst || src === dst || manualPairSet.has(`${src}->${dst}`)) {
+        continue
+      }
+      const segCategory = resolveActiveSegmentCategory(
+        src,
+        dst,
+        selectedExit,
+        relayPool,
+        subscriptions,
+        expandedCapsules,
+        workspaceExcluded,
+      )
+      const baseLabel =
+        segCategory === 'priority'
+          ? `★ ${t.edgePriority}`
+          : segCategory === 'custom'
+            ? t.edgeCustom
+            : t.edgeAuto
+      const strokeColor = categoryStrokeColor(segCategory)
+      edges.push({
+        id: `auto:${selectedExit.id}:${idx}:${src}->${dst}`,
+        source: src,
+        target: dst,
+        sourceHandle: 'right',
+        targetHandle: 'left',
+        type: 'routeEdge',
+        selectable: false,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 14,
+          height: 14,
+          color: strokeColor,
+        },
+        data: {
+          variant: 'auto',
+          category: segCategory,
+          isActiveRoute: true,
+          label: idx === 0 ? `${baseLabel}${latencySuffix}` : baseLabel,
+          deletable: false,
+        },
+      })
+    }
+    return edges
+  }
+
+  if (selectedExit.manualRoute.edges.length === 0) {
+    edges.push({
+      id: `auto:${selectedExit.id}:default`,
+      source: LOCAL_DIRECT_NODE_ID,
+      target: exitIdStr,
+      sourceHandle: 'right',
+      targetHandle: 'left',
+      type: 'routeEdge',
+      selectable: false,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 14,
+        height: 14,
+        color: categoryStrokeColor('auto'),
+      },
+      data: {
+        variant: 'auto',
+        category: 'auto',
+        isActiveRoute: false,
+        label: t.edgeAutoAll,
+        deletable: false,
+      },
+    })
+  }
+
   return edges
 }

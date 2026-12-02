@@ -86,6 +86,13 @@ tray:
   vergeVersion: Clash Chain 版本
   more: 更多
   exit: 退出
+  defaultOutbound: 默认出口
+  globalOutbound: 全局出口
+  configLoading: 配置加载中…
+  directLocal: DIRECT（本地直连）
+  statusPaused: 已暂停
+  statusReady: 就绪
+  statusFrozen: 异常冻结
   tooltip:
     systemProxy: 系统代理
     tun: TUN

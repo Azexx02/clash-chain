@@ -131,6 +131,7 @@ fn single_exit_ws(
             id: "exit_us".to_owned(),
             display_name: "US".to_owned(),
             exit_node,
+            board_id: "default".to_owned(),
             direct_to_exit: DirectToExitPolicy::Off,
             paused: false,
             relay_pool,
@@ -189,6 +190,7 @@ async fn funnel_scan_prunes_detour_and_admits_bridge_bypass() {
         ],
         exclude: Vec::new(),
         max_per_entry: 2,
+        ..RelayPoolConfig::default()
     };
     let workspace = single_exit_ws(&pool, relay_pool, ManualRouteConfig::default());
 
@@ -210,6 +212,8 @@ async fn funnel_scan_prunes_detour_and_admits_bridge_bypass() {
     let gw = L1MockGateway::default();
     {
         let mut delays = gw.delays.lock().await;
+        delays.insert("p1::HK-01".to_owned(), Ok(25));
+        delays.insert("p1::SG-02".to_owned(), Ok(35));
         delays.insert(p_hk_only.obj_name.clone(), Ok(100));
         delays.insert(p_sg_only.obj_name.clone(), Err("timeout".to_owned()));
         delays.insert(p_hk_sg.obj_name.clone(), Ok(400));
@@ -249,9 +253,16 @@ async fn manual_primary_recovers_after_cooldown_and_three_healthy_checks() {
     let hk = pool.subscription("p1").unwrap().nodes[0].to_node_ref();
     let sg = pool.subscription("p1").unwrap().nodes[1].to_node_ref();
     let manual = ManualRouteConfig {
-        primary: Some(ManualPathSpec { hops: vec![hk] }),
-        backups: vec![ManualPathSpec { hops: vec![sg] }],
+        primary: Some(ManualPathSpec {
+            hops: vec![hk],
+            ..Default::default()
+        }),
+        backups: vec![ManualPathSpec {
+            hops: vec![sg],
+            ..Default::default()
+        }],
         strict_manual_only: true,
+        ..ManualRouteConfig::default()
     };
     let workspace = single_exit_ws(&pool, RelayPoolConfig::default(), manual);
 

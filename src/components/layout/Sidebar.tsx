@@ -3,6 +3,7 @@ import {
   FolderGit2,
   GitFork,
   Home,
+  Languages,
   Moon,
   Settings,
   ShieldCheck,
@@ -16,6 +17,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
+import { useT } from '@/locales/messages'
+import { useLocaleStore } from '@/stores/localeStore'
 import { useRoutingStore } from '@/stores/routingStore'
 import { type ThemePreference, useThemeStore } from '@/stores/themeStore'
 
@@ -29,17 +32,23 @@ export type NavSection =
 
 interface NavItem {
   id: NavSection
-  label: string
+  labelKey:
+    | 'navHome'
+    | 'navWorkbench'
+    | 'navRouting'
+    | 'navSubscriptions'
+    | 'navAudit'
+    | 'navSettings'
   icon: ComponentType<{ className?: string }>
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'home', label: '首页概览', icon: Home },
-  { id: 'workbench', label: '链式工作台', icon: GitFork },
-  { id: 'routing', label: '强锁与分流', icon: ShieldCheck },
-  { id: 'subscriptions', label: '订阅资产池', icon: FolderGit2 },
-  { id: 'audit', label: '连接与日志', icon: Activity },
-  { id: 'settings', label: '系统设置', icon: Settings },
+  { id: 'home', labelKey: 'navHome', icon: Home },
+  { id: 'workbench', labelKey: 'navWorkbench', icon: GitFork },
+  { id: 'routing', labelKey: 'navRouting', icon: ShieldCheck },
+  { id: 'subscriptions', labelKey: 'navSubscriptions', icon: FolderGit2 },
+  { id: 'audit', labelKey: 'navAudit', icon: Activity },
+  { id: 'settings', labelKey: 'navSettings', icon: Settings },
 ]
 
 interface SidebarProps {
@@ -53,13 +62,10 @@ const NEXT_THEME: Record<ThemePreference, ThemePreference> = {
   dark: 'system',
 }
 
-const THEME_LABEL: Record<ThemePreference, string> = {
-  system: '跟随系统',
-  light: '浅色模式',
-  dark: '深色模式',
-}
-
 export function Sidebar({ active, onSelect }: SidebarProps) {
+  const t = useT()
+  const locale = useLocaleStore((s) => s.locale)
+  const setLocale = useLocaleStore((s) => s.setLocale)
   const verge = useRoutingStore((s) => s.verge)
   const runtimeState = useRoutingStore((s) => s.runtimeState)
   const preference = useThemeStore((s) => s.preference)
@@ -71,6 +77,12 @@ export function Sidebar({ active, onSelect }: SidebarProps) {
 
   const ThemeIcon =
     preference === 'dark' ? Moon : preference === 'light' ? Sun : SunMoon
+  const themeLabel =
+    preference === 'dark'
+      ? t.themeDark
+      : preference === 'light'
+        ? t.themeLight
+        : t.themeSystem
 
   return (
     <aside className="flex h-full w-56 shrink-0 flex-col border-r border-border bg-card">
@@ -85,13 +97,11 @@ export function Sidebar({ active, onSelect }: SidebarProps) {
             <p className="text-sm font-semibold tracking-tight text-foreground">
               Clash Chain
             </p>
-            <p className="text-[11px] text-muted-foreground">
-              固定出口链式代理
-            </p>
+            <p className="text-[11px] text-muted-foreground">{t.appSubtitle}</p>
           </div>
         </div>
         <Badge variant={coreMode === 'NotRunning' ? 'warning' : 'success'}>
-          {coreMode === 'NotRunning' ? '内核未启动' : coreMode}
+          {coreMode === 'NotRunning' ? t.coreNotRunning : coreMode}
         </Badge>
       </div>
 
@@ -114,7 +124,7 @@ export function Sidebar({ active, onSelect }: SidebarProps) {
               )}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.label}</span>
+              <span>{t[item.labelKey]}</span>
             </button>
           )
         })}
@@ -124,26 +134,36 @@ export function Sidebar({ active, onSelect }: SidebarProps) {
 
       <div className="flex flex-col gap-2.5 p-3">
         <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">系统代理</span>
+          <span className="text-muted-foreground">{t.sysProxy}</span>
           <Badge variant={sysProxyOn ? 'success' : 'secondary'}>
-            {sysProxyOn ? '已开启' : '关闭'}
+            {sysProxyOn ? 'ON' : 'OFF'}
           </Badge>
         </div>
         <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">TUN 接管</span>
+          <span className="text-muted-foreground">{t.tunMode}</span>
           <Badge variant={tunOn ? 'success' : 'secondary'}>
-            {tunOn ? '已开启' : '关闭'}
+            {tunOn ? 'ON' : 'OFF'}
           </Badge>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setPreference(NEXT_THEME[preference])}
-          className="w-full justify-start"
-        >
-          <ThemeIcon className="h-3.5 w-3.5" />
-          <span>主题：{THEME_LABEL[preference]}</span>
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPreference(NEXT_THEME[preference])}
+            className="min-w-0 flex-1 justify-start"
+          >
+            <ThemeIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{themeLabel}</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')}
+            title={t.languageLabel}
+          >
+            <Languages className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
     </aside>
   )

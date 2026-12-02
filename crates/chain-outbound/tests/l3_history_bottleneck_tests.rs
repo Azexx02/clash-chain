@@ -133,6 +133,7 @@ fn setup_l3_workspace() -> (AssetPool, ChainWorkspaceConfig) {
             id: "exit_us".to_owned(),
             display_name: "US-Static".to_owned(),
             exit_node,
+            board_id: "default".to_owned(),
             direct_to_exit: DirectToExitPolicy::Off,
             paused: false,
             relay_pool: RelayPoolConfig {

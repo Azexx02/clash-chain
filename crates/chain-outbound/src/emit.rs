@@ -1,9 +1,10 @@
 use crate::asset::{AssetPool, PhysicalNode};
 use crate::compiler::CompiledExitInfo;
+use crate::custom_groups::compile_proxy_groups;
 use crate::dag::CompiledPath;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{ChainExitConfig, ChainWorkspaceConfig, OutboundTarget, RoutingMode};
-use crate::rules::{build_managed_dns, build_mode_2a_rules};
+use crate::rules::{build_managed_dns, build_mode_2a_rules_with_groups};
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{HashMap, HashSet};
@@ -87,7 +88,15 @@ pub(crate) fn finalize_mode_2a_config(
     ));
     desired_selections.push(("GLOBAL".to_owned(), global_target));
 
-    let rules = build_mode_2a_rules(workspace, pool, healthy_exits, &default_target, alerts);
+    let compiled_groups = compile_proxy_groups(workspace, pool, healthy_exits, &mut proxy_groups);
+    let rules = build_mode_2a_rules_with_groups(
+        workspace,
+        pool,
+        healthy_exits,
+        &default_target,
+        &compiled_groups,
+        alerts,
+    );
     assemble_mihomo_mapping(
         workspace.routing.mode,
         probe_port,
@@ -232,5 +241,10 @@ fn probe_listener_value(probe_port: u16) -> Value {
     listener.insert(Value::from("type"), Value::from("mixed"));
     listener.insert(Value::from("listen"), Value::from("127.0.0.1"));
     listener.insert(Value::from("port"), Value::from(probe_port));
+    // Bind directly to _co.probe_sel so loopback probes bypass GLOBAL outbound even in mode: global.
+    listener.insert(
+        Value::from("proxy"),
+        Value::from(format!("{RESERVED_OBJECT_PREFIX}probe_sel")),
+    );
     Value::Mapping(listener)
 }

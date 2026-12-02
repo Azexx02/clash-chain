@@ -1,7 +1,8 @@
 use crate::asset::AssetPool;
 use crate::error::ChainError;
 use crate::model::{
-    ChainWorkspaceConfig, ClaimTarget, Layer2Engine, ManualPathSpec, NodeRef, OutboundTarget, RelaySourceItem,
+    ChainWorkspaceConfig, ClaimTarget, GraphEndpoint, Layer2Engine, ManualPathSpec, NodeRef, OutboundTarget,
+    RelaySourceItem,
 };
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::Value;
@@ -77,6 +78,31 @@ pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) 
         }
         for backup in &mut exit.manual_route.backups {
             rebind_manual_path(backup, pool, &mut alerts, &exit.id);
+        }
+        for edge in &mut exit.manual_route.edges {
+            if let GraphEndpoint::Node { node } = &mut edge.from {
+                rebind_node_ref(node, pool, &mut alerts, Some(&exit.id), "graph_edge");
+            }
+            if let GraphEndpoint::Node { node } = &mut edge.to {
+                rebind_node_ref(node, pool, &mut alerts, Some(&exit.id), "graph_edge");
+            }
+        }
+    }
+
+    for board in &mut workspace.boards {
+        for edge in &mut board.shared_edges {
+            if let GraphEndpoint::Node { node } = &mut edge.from {
+                rebind_node_ref(node, pool, &mut alerts, None, "board_shared_edge");
+            }
+            if let GraphEndpoint::Node { node } = &mut edge.to {
+                rebind_node_ref(node, pool, &mut alerts, None, "board_shared_edge");
+            }
+        }
+    }
+
+    for group in &mut workspace.custom_groups {
+        for member in &mut group.members {
+            rebind_node_ref(member, pool, &mut alerts, None, &group.id);
         }
     }
 

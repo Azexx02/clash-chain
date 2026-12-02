@@ -7,26 +7,34 @@ import {
   type ClientRoutingConfig_Serialize,
   type CompileAlert_Serialize,
   type ConnectionAuditItem_Serialize,
+  type CustomProxyGroup_Serialize,
+  type CustomProxyGroupType,
   type DirectToExitPolicy,
   type ExitIpCheckResult_Serialize,
   type ExitRuntimeState,
   type ExitTelemetry_Serialize,
   type FailPolicy,
   type GlobalBypassWarning,
+  type GraphEndpoint_Serialize,
   type GroupCapsuleSummary,
   type Layer1Claim_Serialize,
   type Layer2Engine_Serialize,
-  type ManualPathSpec,
+  type ManualEdgePriority,
+  type ManualGraphEdge_Serialize,
   type ManualScanReport_Serialize,
   type NodeRef,
   type OutboundTarget,
   type PathScanEntry_Serialize,
   type ProbeSettings_Serialize,
+  type RelayPoolConfig_Serialize,
   type RelaySourceItem_Serialize,
   type RelayTierMode,
   type RoutingMode,
+  type ScanProgress,
+  type ScanStage,
   type ServicePackId,
   type SubscriptionSummary,
+  type WorkbenchBoard_Serialize,
   commands,
 } from '@/api/bindings'
 import { invokeSafe } from '@/api/tauri'
@@ -36,29 +44,38 @@ export type ChainSnapshot = ChainSnapshotView_Serialize
 export type RoutingConfig = ClientRoutingConfig_Serialize
 export type CompileAlert = CompileAlert_Serialize
 export type ConnectionAuditItem = ConnectionAuditItem_Serialize
+export type CustomProxyGroup = CustomProxyGroup_Serialize
 export type ExitIpCheckResult = ExitIpCheckResult_Serialize
 export type ExitTelemetry = ExitTelemetry_Serialize
 export type Layer1Claim = Layer1Claim_Serialize
 export type Layer2Engine = Layer2Engine_Serialize
+export type ManualGraphEdge = ManualGraphEdge_Serialize
 export type ManualScanReport = ManualScanReport_Serialize
 export type PathScanEntry = PathScanEntry_Serialize
 export type ProbeSettings = ProbeSettings_Serialize
+export type RelayPoolConfig = RelayPoolConfig_Serialize
 export type RelaySourceItem = RelaySourceItem_Serialize
+export type WorkbenchBoard = WorkbenchBoard_Serialize
+
+export type GraphEndpoint = GraphEndpoint_Serialize
 
 export type {
   BudgetStatusView,
   ClaimMatch,
   ClaimTarget,
+  CustomProxyGroupType,
   DirectToExitPolicy,
   ExitRuntimeState,
   FailPolicy,
   GlobalBypassWarning,
   GroupCapsuleSummary,
-  ManualPathSpec,
+  ManualEdgePriority,
   NodeRef,
   OutboundTarget,
   RelayTierMode,
   RoutingMode,
+  ScanProgress,
+  ScanStage,
   ServicePackId,
   SubscriptionSummary,
 }
@@ -135,4 +152,29 @@ export function probeNodeDelays(
   nodes: NodeRef[],
 ): Promise<Record<string, number | null>> {
   return invokeSafe(() => commands.probeNodeDelays(nodes))
+}
+
+export function setExcludedRelayNodes(
+  excluded: string[],
+): Promise<ChainSnapshot> {
+  return invokeSafe(() => commands.setExcludedRelayNodes(excluded))
+}
+
+export function setSubscriptionExcludedNodes(
+  excluded: string[],
+): Promise<ChainSnapshot> {
+  return invokeSafe(() => commands.setSubscriptionExcludedNodes(excluded))
+}
+
+export function saveWorkbenchBoards(
+  boards: WorkbenchBoard[],
+  exits: ChainExit[],
+): Promise<ChainSnapshot> {
+  return invokeSafe(() => commands.saveWorkbenchBoards(boards, exits))
+}
+
+export function saveCustomProxyGroups(
+  groups: CustomProxyGroup[],
+): Promise<ChainSnapshot> {
+  return invokeSafe(() => commands.saveCustomProxyGroups(groups))
 }

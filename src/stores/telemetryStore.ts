@@ -8,8 +8,20 @@ import {
 } from '@/api/chain'
 import { normalizeCommandError } from '@/api/tauri'
 
+const AUTO_PROBE_INTERVAL_MS = 5 * 60 * 1000
+
 function nodeDelayKey(sourceId: string, fingerprint: string): string {
   return `${sourceId}:${fingerprint}`
+}
+
+function isLoopbackEntry(host: string): boolean {
+  const lower = host.trim().toLowerCase()
+  return (
+    lower === '' ||
+    lower === '127.0.0.1' ||
+    lower === 'localhost' ||
+    lower === '::1'
+  )
 }
 
 interface TelemetryState {
@@ -17,17 +29,23 @@ interface TelemetryState {
   nodeDelays: Record<string, number | null>
   testingKeys: Record<string, boolean>
   batchTesting: boolean
+  lastAutoProbeAt: number
   probeError: string | null
   replaceTelemetry: (next: Record<string, ExitTelemetry>) => void
   hydrateNodeDelays: () => Promise<void>
   probeNodes: (nodes: NodeRef[]) => Promise<void>
+  maybeAutoProbeNodes: (
+    nodes: NodeRef[],
+    minIntervalMs?: number,
+  ) => Promise<void>
 }
 
-export const useTelemetryStore = create<TelemetryState>((set) => ({
+export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   exits: {},
   nodeDelays: {},
   testingKeys: {},
   batchTesting: false,
+  lastAutoProbeAt: 0,
   probeError: null,
 
   replaceTelemetry: (next) => set({ exits: next }),
@@ -80,6 +98,48 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
         }
       })
     }
+  },
+
+  maybeAutoProbeNodes: async (
+    nodes,
+    minIntervalMs = AUTO_PROBE_INTERVAL_MS,
+  ) => {
+    if (get().batchTesting) {
+      return
+    }
+    const seen = new Set<string>()
+    const candidates: NodeRef[] = []
+    for (const node of nodes) {
+      if (isLoopbackEntry(node.entryDomain)) continue
+      const key = nodeDelayKey(node.sourceId, node.fingerprint)
+      if (!seen.has(key)) {
+        seen.add(key)
+        candidates.push(node)
+      }
+    }
+    if (candidates.length === 0) {
+      return
+    }
+    const stale = Date.now() - get().lastAutoProbeAt >= minIntervalMs
+    const hasUntested = candidates.some(
+      (n) =>
+        get().nodeDelays[nodeDelayKey(n.sourceId, n.fingerprint)] === undefined,
+    )
+    if (!stale && !hasUntested) {
+      return
+    }
+    await get().hydrateNodeDelays()
+    const nextUntested = candidates.filter(
+      (n) =>
+        get().nodeDelays[nodeDelayKey(n.sourceId, n.fingerprint)] === undefined,
+    )
+    const targets = stale ? candidates : nextUntested
+    if (targets.length === 0) {
+      if (stale) set({ lastAutoProbeAt: Date.now() })
+      return
+    }
+    set({ lastAutoProbeAt: Date.now() })
+    await get().probeNodes(targets)
   },
 }))
 

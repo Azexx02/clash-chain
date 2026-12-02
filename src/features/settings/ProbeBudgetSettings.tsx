@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { formatBytes } from '@/lib/utils'
+import { useT } from '@/locales/messages'
 
 interface ProbeBudgetSettingsProps {
   probe: ProbeSettings
@@ -25,6 +26,7 @@ export function ProbeBudgetSettings({
   budget,
   onSave,
 }: ProbeBudgetSettingsProps) {
+  const t = useT()
   const [enabled, setEnabled] = useState(probe.enabled)
   const [intervalText, setIntervalText] = useState(
     String(probe.guardIntervalSecs),
@@ -76,16 +78,19 @@ export function ProbeBudgetSettings({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5">
         <div>
           <p className="text-sm font-medium text-foreground">
-            启用 Guard 守护与端到端自动择优
+            {t.probeEnableTitle}
           </p>
           <p className="text-xs text-muted-foreground">
-            专用探测监听器端口：{probePort} · 休眠与暂停出口维持 0 探测
+            {t.probeEnableDescPrefix}
+            {probePort}
+            {t.probeEnableDescSuffix}
           </p>
         </div>
         <div className="flex items-center gap-3">
           {budget && (
             <Badge variant="outline">
-              今日全局预算: {formatBytes(budget.globalUsedBytes)} /{' '}
+              {t.probeTodayGlobalBudget}
+              {formatBytes(budget.globalUsedBytes)} /{' '}
               {formatBytes(budget.globalLimitBytes)}
             </Badge>
           )}
@@ -96,7 +101,7 @@ export function ProbeBudgetSettings({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="flex flex-col gap-1">
           <span className="font-medium text-foreground">
-            Guard 巡检间隔（秒，最小 10s）
+            {t.probeIntervalLabel}
           </span>
           <Input
             type="number"
@@ -107,7 +112,7 @@ export function ProbeBudgetSettings({
         </div>
         <div className="flex flex-col gap-1">
           <span className="font-medium text-foreground">
-            真实出口 IP Echo 服务地址
+            {t.probeIpEchoLabel}
           </span>
           <Input
             value={ipEchoUrl}
@@ -117,7 +122,7 @@ export function ProbeBudgetSettings({
         </div>
         <div className="flex flex-col gap-1 md:col-span-2">
           <span className="font-medium text-foreground">
-            吞吐量测速目标 URL（2.5s / 1MB 双上限窗口）
+            {t.probeThroughputUrlLabel}
           </span>
           <Input
             value={throughputUrl}
@@ -126,7 +131,7 @@ export function ProbeBudgetSettings({
         </div>
         <div className="flex flex-col gap-1">
           <span className="font-medium text-foreground">
-            单出口每日预算上限（MB，默认 50）
+            {t.probePerExitMbLabel}
           </span>
           <Input
             type="number"
@@ -137,7 +142,7 @@ export function ProbeBudgetSettings({
         </div>
         <div className="flex flex-col gap-1">
           <span className="font-medium text-foreground">
-            全局每日预算硬顶（MB，默认 80）
+            {t.probeGlobalMbLabel}
           </span>
           <Input
             type="number"
@@ -148,7 +153,7 @@ export function ProbeBudgetSettings({
         </div>
         <div className="flex flex-col gap-1">
           <span className="font-medium text-foreground">
-            2 跳剪枝绝对 RTT 上限（ms，默认 650）
+            {t.probeMaxRttLabel}
           </span>
           <Input
             type="number"
@@ -159,7 +164,7 @@ export function ProbeBudgetSettings({
         </div>
         <div className="flex flex-col gap-1">
           <span className="font-medium text-foreground">
-            2 跳最大允许绕路增量 Δdetour（ms，默认 150）
+            {t.probeMaxDetourLabel}
           </span>
           <Input
             type="number"
@@ -172,7 +177,7 @@ export function ProbeBudgetSettings({
 
       <div className="flex flex-col gap-1">
         <span className="font-medium text-foreground">
-          多目标连通性验证端点 (每行一个 URL)
+          {t.probeTargetsLabel}
         </span>
         <Textarea
           value={targetsText}
@@ -183,7 +188,7 @@ export function ProbeBudgetSettings({
 
       <div className="flex items-center justify-end gap-3">
         {savedFlag && (
-          <span className="text-xs text-success">探测与预算配置已应用</span>
+          <span className="text-xs text-success">{t.probeSavedMsg}</span>
         )}
         <Button
           size="sm"
@@ -192,7 +197,7 @@ export function ProbeBudgetSettings({
             void handleSave()
           }}
         >
-          {saving ? '保存中…' : '保存探测与预算策略'}
+          {saving ? t.savingBtn : t.probeSaveBtn}
         </Button>
       </div>
     </div>

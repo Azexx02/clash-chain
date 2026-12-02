@@ -36,6 +36,7 @@ fn make_exit(pool: &AssetPool) -> ChainExitConfig {
         id: "exit_us".to_owned(),
         display_name: "US-Office".to_owned(),
         exit_node: us_exit,
+        board_id: "default".to_owned(),
         direct_to_exit: DirectToExitPolicy::FallbackOnly,
         paused: false,
         relay_pool: RelayPoolConfig {
@@ -44,15 +45,24 @@ fn make_exit(pool: &AssetPool) -> ChainExitConfig {
                 source_id: "s1".to_owned(),
                 label: "SubA".to_owned(),
                 exclude: Vec::new(),
+                instance_id: None,
             }],
             tier2_sources: Vec::new(),
             exclude: Vec::new(),
             max_per_entry: 2,
+            ..RelayPoolConfig::default()
         },
         manual_route: ManualRouteConfig {
-            primary: Some(ManualPathSpec { hops: vec![hk] }),
-            backups: vec![ManualPathSpec { hops: vec![sg] }],
+            primary: Some(ManualPathSpec {
+                hops: vec![hk],
+                ..Default::default()
+            }),
+            backups: vec![ManualPathSpec {
+                hops: vec![sg],
+                ..Default::default()
+            }],
             strict_manual_only: false,
+            ..ManualRouteConfig::default()
         },
     }
 }
@@ -114,6 +124,7 @@ fn compiler_seals_missing_exit_claims_fail_closed_and_isolates_global() {
         },
         chain_exits: vec![exit],
         probe: ProbeSettings::default(),
+        ..ChainWorkspaceConfig::default()
     };
 
     let out = compile_mode_2a(&workspace, &pool, 17899).unwrap();
@@ -148,11 +159,15 @@ fn compiler_seals_missing_exit_claims_fail_closed_and_isolates_global() {
 fn dag_allows_zero_hop_manual_direct_and_rejects_self_loop() {
     let pool = sample_pool();
     let mut exit = make_exit(&pool);
-    exit.manual_route.primary = Some(ManualPathSpec { hops: Vec::new() });
+    exit.manual_route.primary = Some(ManualPathSpec {
+        hops: Vec::new(),
+        ..Default::default()
+    });
     assert!(validate_exit_dag(&exit).is_ok());
 
     exit.manual_route.primary = Some(ManualPathSpec {
         hops: vec![exit.exit_node.clone()],
+        ..Default::default()
     });
     assert!(validate_exit_dag(&exit).is_err());
 }
@@ -177,6 +192,7 @@ proxies:
         id: "exit_us".to_owned(),
         display_name: "US-Office".to_owned(),
         exit_node: us_exit,
+        board_id: "default".to_owned(),
         direct_to_exit: DirectToExitPolicy::default(),
         paused: false,
         relay_pool: RelayPoolConfig {
@@ -185,10 +201,12 @@ proxies:
                 source_id: "s1".to_owned(),
                 label: "Sub".to_owned(),
                 exclude: vec![format!("fp:{}", hk1.fingerprint)],
+                instance_id: None,
             }],
             tier2_sources: Vec::new(),
             exclude: Vec::new(),
             max_per_entry: 2,
+            ..RelayPoolConfig::default()
         },
         manual_route: ManualRouteConfig::default(),
     };

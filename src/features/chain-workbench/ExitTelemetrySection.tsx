@@ -4,14 +4,18 @@ import type { ExitIpCheckResult, ExitTelemetry } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatBytes, formatTimeSlotLabel } from '@/lib/utils'
+import { useT } from '@/locales/messages'
+import { useLocaleStore } from '@/stores/localeStore'
 
 interface ExitTelemetrySectionProps {
   saving: boolean
   hasManual: boolean
+  exitNodeName?: string
   telemetry: ExitTelemetry | undefined
   perExitUsedBytes: number
   perExitLimitBytes: number
   ipCheck: ExitIpCheckResult | null
+  ipCheckError: string | null
   checkingIp: boolean
   onResetManual: () => void
   onCheckIp: () => void
@@ -21,23 +25,32 @@ interface ExitTelemetrySectionProps {
 export function ExitTelemetrySection({
   saving,
   hasManual,
+  exitNodeName,
   telemetry,
   perExitUsedBytes,
   perExitLimitBytes,
   ipCheck,
+  ipCheckError,
   checkingIp,
   onResetManual,
   onCheckIp,
   onDeleteExit,
 }: ExitTelemetrySectionProps) {
-  const slotLabel = formatTimeSlotLabel(telemetry?.activeTimeSlot)
+  const t = useT()
+  const locale = useLocaleStore((s) => s.locale)
+  const slotLabel = formatTimeSlotLabel(telemetry?.activeTimeSlot, locale)
+  const hopText =
+    telemetry && telemetry.activeHops.length > 0
+      ? telemetry.activeHops.join(' → ')
+      : t.inspectorDirectLabel
+  const routeSummary = exitNodeName ? `${hopText} → ${exitNodeName}` : hopText
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="font-medium text-foreground">
-            路径与出口 IP 状态
+            {t.telSectionTitle}
           </span>
           {slotLabel && (
             <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
@@ -52,27 +65,44 @@ export function ExitTelemetrySection({
             disabled={saving}
             onClick={onResetManual}
           >
-            清空手动恢复自动
+            {t.telResetManual}
           </Button>
         )}
       </div>
 
-      <div className="rounded-md border border-border bg-muted/40 p-2.5 text-[11px]">
-        <div className="flex justify-between gap-2">
-          <span className="text-muted-foreground">基线 / 观测 IP</span>
-          <span className="font-mono text-foreground">
-            {telemetry?.baselineExitIp ?? '未固定'} /{' '}
+      <div className="min-w-0 rounded-md border border-border bg-muted/40 p-2.5 text-[11px]">
+        <div className="mb-1 flex items-baseline justify-between gap-2">
+          <span className="shrink-0 text-muted-foreground">
+            {t.telActiveRouteLabel}
+          </span>
+          <span
+            className="truncate font-mono text-foreground"
+            title={routeSummary}
+          >
+            {routeSummary}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+          <span className="shrink-0 text-muted-foreground">
+            {t.telBaselineObservedLabel}
+          </span>
+          <span className="break-all font-mono text-foreground">
+            {telemetry?.baselineExitIp ?? t.telUnpinned} /{' '}
             {telemetry?.observedExitIp ?? '—'}
           </span>
         </div>
-        <div className="mt-1 flex justify-between gap-2">
-          <span className="text-muted-foreground">当前延迟 (RTT)</span>
+        <div className="mt-1 flex items-baseline justify-between gap-2">
+          <span className="shrink-0 text-muted-foreground">
+            {t.telCurrentRttLabel}
+          </span>
           <span className="font-mono text-foreground">
             {telemetry?.lastRttMs != null ? `${telemetry.lastRttMs} ms` : '—'}
           </span>
         </div>
-        <div className="mt-1 flex justify-between gap-2">
-          <span className="text-muted-foreground">吞吐 / 今日探测预算</span>
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+          <span className="shrink-0 text-muted-foreground">
+            {t.telThroughputBudgetLabel}
+          </span>
           <span className="font-mono text-foreground">
             {telemetry?.lastThroughputKbps != null
               ? `${(telemetry.lastThroughputKbps / 1024).toFixed(1)} Mbps`
@@ -80,28 +110,31 @@ export function ExitTelemetrySection({
             · {formatBytes(perExitUsedBytes)} / {formatBytes(perExitLimitBytes)}
           </span>
         </div>
-        {telemetry && telemetry.shortlist.length > 0 && (
-          <p className="mt-1 truncate text-muted-foreground">
-            短名单 ({telemetry.shortlist.length}):{' '}
-            {telemetry.shortlist.join(', ')}
-          </p>
-        )}
         {telemetry?.bottleneckHint?.detected && (
-          <p className="mt-1.5 flex items-start gap-1 rounded border border-warning/40 bg-warning/10 p-1.5 text-warning-foreground dark:text-warning">
+          <p className="mt-1.5 flex items-start gap-1 break-words rounded border border-warning/40 bg-warning/10 p-1.5 text-warning-foreground dark:text-warning">
             <ShieldAlert className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>{telemetry.bottleneckHint.reason}</span>
+            <span className="min-w-0 flex-1">
+              {telemetry.bottleneckHint.reason}
+            </span>
           </p>
         )}
         {telemetry?.message && (
-          <p className="mt-1 flex items-center gap-1 text-warning-foreground dark:text-warning">
-            <ShieldAlert className="h-3 w-3 shrink-0" />
-            <span>{telemetry.message}</span>
+          <p className="mt-1 flex items-start gap-1 break-words text-warning-foreground dark:text-warning">
+            <ShieldAlert className="mt-0.5 h-3 w-3 shrink-0" />
+            <span className="min-w-0 flex-1">{telemetry.message}</span>
           </p>
         )}
         {ipCheck && (
-          <p className="mt-1 font-mono text-primary">
-            实测 IP: {ipCheck.observedIp || '失败'} ·{' '}
-            {!ipCheck.matchesBaseline ? '发生漂移！' : '一致性校验通过'}
+          <p className="mt-1 break-all font-mono text-primary">
+            {t.telMeasuredIpPrefix}
+            {ipCheck.observedIp || t.telFailed} ·{' '}
+            {!ipCheck.matchesBaseline ? t.telDrift : t.telConsistent}
+          </p>
+        )}
+        {ipCheckError && (
+          <p className="mt-1 break-words rounded border border-destructive/30 bg-destructive/10 p-1.5 text-destructive">
+            {t.verifyTipPrefix}
+            {ipCheckError}
           </p>
         )}
       </div>
@@ -115,14 +148,14 @@ export function ExitTelemetrySection({
           onClick={onCheckIp}
         >
           <RefreshCw className="h-3.5 w-3.5" />
-          <span>{checkingIp ? '检测中…' : '立即验出出口 IP'}</span>
+          <span>{checkingIp ? t.telCheckingBtn : t.telVerifyIpBtn}</span>
         </Button>
         <Button
           size="sm"
           variant="destructive"
           disabled={saving}
           onClick={onDeleteExit}
-          title="删除此固定出口"
+          title={t.telDeleteExitTip}
         >
           <Trash2 className="h-3.5 w-3.5" />
         </Button>
