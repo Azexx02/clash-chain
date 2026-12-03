@@ -25,9 +25,7 @@ async fn validation_fingerprint(yaml: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     yaml.hash(&mut hasher);
     core.as_str().hash(&mut hasher);
-    let binary = std::env::current_exe()
-        .into_iter()
-        .map(|exe| exe.with_file_name(format!("{}{}", core.as_str(), std::env::consts::EXE_SUFFIX)));
+    let binary = crate::core::core_launcher::resolve_core_binary(core.as_str(), true).into_iter();
     // The test run reads geo databases from the app dir; a geo update must revalidate.
     let geo = dirs::app_home_dir().into_iter().flat_map(|dir| {
         super::runtime_bundle::GEO_ASSETS
