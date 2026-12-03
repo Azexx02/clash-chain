@@ -95,6 +95,11 @@ pub async fn restart_core() -> CmdResult {
         .map_err(|error| proxy_aware_coded_error(&error, "CORE_RESTART_FAILED"));
     if result.is_ok() {
         handle::Handle::refresh_clash();
+        crate::process::AsyncHandler::spawn(|| async {
+            crate::core::chain_runtime::ChainRuntimeService::global()
+                .sync_after_core_reload()
+                .await;
+        });
     }
     result
 }

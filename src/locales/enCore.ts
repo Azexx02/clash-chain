@@ -203,6 +203,49 @@ export const EN_CORE: CoreMessageMap = {
   settingsTunLabel: 'Virtual NIC (TUN)',
   settingsTunReady: 'Ready',
   settingsTunNeedAdmin: 'Requires service/admin privileges',
+  settingsTunNeedAdminHint:
+    'Install & switch to System Service Mode or run as Administrator',
+  settingsServiceLabel: 'System Service Mode',
+  serviceModeService: 'Service',
+  serviceModeSidecar: 'Sidecar',
+  serviceModeNotRunning: 'Not Running',
+  serviceHealthReady: 'Ready',
+  serviceHealthNotInstalled: 'Not Installed',
+  serviceHealthVersionMismatch: 'Version Mismatch',
+  serviceHealthUnavailable: 'Unavailable',
+  serviceHealthUnknown: 'Checking…',
+  serviceInstallBtn: 'Install Service',
+  serviceSwitchBtn: 'Switch to Service',
+  serviceReinstallBtn: 'Reinstall',
+  serviceRepairBtn: 'Repair',
+  serviceUninstallBtn: 'Uninstall',
+  serviceWorkingInstall: 'Installing system service and restarting core…',
+  serviceWorkingReinstall: 'Reinstalling system service and restarting core…',
+  serviceWorkingRepair: 'Repairing system service and restarting core…',
+  serviceWorkingUninstall:
+    'Uninstalling system service and switching to Sidecar…',
+  serviceWorkingSwitch: 'Restarting core in Service mode…',
+  serviceInstalledMsg:
+    'System service is ready and core is running in Service mode',
+  serviceUninstalledMsg:
+    'System service uninstalled; core is running in Sidecar mode',
+  serviceSwitchedMsg: 'Core switched to Service mode',
+  serviceSidecarFallbackWarn:
+    'Service installed, but core permissions forced Sidecar fallback: ',
+  serviceFallbackUnavailable:
+    'System service was unavailable; core fell back to Sidecar mode.',
+  serviceFallbackNotAutoStarted:
+    'Windows service is stopped and not set to auto-start; fell back to Sidecar mode.',
+  serviceFallbackCoreRejectedPrefix:
+    'System service rejected core path; fell back to Sidecar: ',
+  serviceDialogTitle: 'System Service Attention Required',
+  serviceDialogDescInstall:
+    'This configuration requires installing the system service, or you can continue temporarily in Sidecar mode.',
+  serviceDialogDescReinstall:
+    'The installed system service version mismatches this client. Reinstall to restore Service mode.',
+  serviceDialogDescRepair:
+    'The system service is unavailable or damaged. Repair it now to restore Service and TUN mode.',
+  serviceDialogContinueSidecar: 'Continue with Sidecar',
   settingsDnsTitle: 'Clean Managed DNS Policy',
   settingsDnsDesc:
     'Disables Fake-IP and third-party DNS overrides for accurate IP auditing',

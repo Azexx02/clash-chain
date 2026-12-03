@@ -1,6 +1,5 @@
-import { Activity, Languages, MonitorCog, Palette, Shield } from 'lucide-react'
+import { Activity, Languages, Palette, Shield } from 'lucide-react'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -9,8 +8,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Switch } from '@/components/ui/switch'
 import { ProbeBudgetSettings } from '@/features/settings/ProbeBudgetSettings'
+import { ServiceModeCard } from '@/features/settings/ServiceModeCard'
 import { useT } from '@/locales/messages'
 import { type AppLocale, useLocaleStore } from '@/stores/localeStore'
 import {
@@ -33,11 +32,7 @@ export function SettingsFeature() {
   const probe = useRoutingStore((s) => s.probe)
   const probePort = useRoutingStore((s) => s.probePort)
   const budget = useRoutingStore((s) => s.budget)
-  const verge = useRoutingStore((s) => s.verge)
-  const clashInfo = useRoutingStore((s) => s.clashInfo)
-  const runtimeState = useRoutingStore((s) => s.runtimeState)
   const saveProbe = useRoutingStore((s) => s.saveProbe)
-  const patchVerge = useRoutingStore((s) => s.patchVerge)
 
   const theme = useThemeStore((s) => s.preference)
   const setTheme = useThemeStore((s) => s.setPreference)
@@ -62,49 +57,7 @@ export function SettingsFeature() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <MonitorCog className="h-4 w-4 text-primary" />
-              <span>{t.settingsInboundTitle}</span>
-            </CardTitle>
-            <CardDescription>{t.settingsInboundDesc}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-xs">
-            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-              <span>{t.settingsModePortLabel}</span>
-              <Badge variant="outline">
-                {runtimeState?.mode ?? 'Sidecar'} ·{' '}
-                {clashInfo?.mixed_port ?? verge?.verge_mixed_port ?? 7897}
-              </Badge>
-            </div>
-            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-              <span>{t.settingsSysProxyLabel}</span>
-              <Switch
-                checked={Boolean(verge?.enable_system_proxy)}
-                onCheckedChange={(checked) => {
-                  void patchVerge({ enable_system_proxy: checked })
-                }}
-              />
-            </div>
-            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-              <span>
-                {t.settingsTunLabel} (
-                {runtimeState?.tunCapable
-                  ? t.settingsTunReady
-                  : t.settingsTunNeedAdmin}
-                )
-              </span>
-              <Switch
-                checked={Boolean(verge?.enable_tun_mode)}
-                disabled={!runtimeState?.tunCapable}
-                onCheckedChange={(checked) => {
-                  void patchVerge({ enable_tun_mode: checked })
-                }}
-              />
-            </div>
-          </CardContent>
-        </Card>
+        <ServiceModeCard />
 
         <Card>
           <CardHeader>

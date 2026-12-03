@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { subscribeAppEvents } from '@/api/tauri'
 import { AppContextMenu } from '@/components/layout/AppContextMenu'
 import { AppShell } from '@/components/layout/AppShell'
+import { ServiceAttentionDialog } from '@/components/layout/ServiceAttentionDialog'
 import type { NavSection } from '@/components/layout/Sidebar'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -15,6 +16,7 @@ import { SubscriptionsFeature } from '@/features/subscriptions'
 import { useT } from '@/locales/messages'
 import { useLocaleStore } from '@/stores/localeStore'
 import { useRoutingStore } from '@/stores/routingStore'
+import { useServiceStore } from '@/stores/serviceStore'
 import { useThemeStore } from '@/stores/themeStore'
 
 function renderSection(section: NavSection) {
@@ -43,13 +45,15 @@ export function App() {
   const refreshChain = useRoutingStore((s) => s.refreshChain)
   const refreshVerge = useRoutingStore((s) => s.refreshVerge)
   const refreshProfiles = useRoutingStore((s) => s.refreshProfiles)
+  const setRuntimeState = useRoutingStore((s) => s.setRuntimeState)
+  const checkFallbackNotice = useServiceStore((s) => s.checkFallbackNotice)
   const initTheme = useThemeStore((s) => s.initTheme)
   const initLocale = useLocaleStore((s) => s.initLocale)
 
   useEffect(() => {
     const stopTheme = initTheme()
     initLocale()
-    void hydrateAll()
+    void hydrateAll().then(() => checkFallbackNotice())
     let disposed = false
     let unlisten: (() => void) | undefined
 
@@ -62,6 +66,9 @@ export function App() {
       },
       onProfilesChanged: () => {
         void refreshProfiles()
+      },
+      onRunStateChanged: (state) => {
+        setRuntimeState(state)
       },
     }).then((fn) => {
       if (disposed) {
@@ -77,12 +84,14 @@ export function App() {
       unlisten?.()
     }
   }, [
+    checkFallbackNotice,
     hydrateAll,
     initLocale,
     initTheme,
     refreshChain,
     refreshProfiles,
     refreshVerge,
+    setRuntimeState,
   ])
 
   if (loadState.status !== 'ready') {
@@ -123,6 +132,7 @@ export function App() {
   return (
     <>
       <AppContextMenu />
+      <ServiceAttentionDialog />
       <AppShell
         activeSection={activeSection}
         onSelectSection={setActiveSection}

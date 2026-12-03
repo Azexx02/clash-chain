@@ -55,6 +55,8 @@ interface RoutingState {
   refreshChain: () => Promise<void>
   refreshVerge: () => Promise<void>
   refreshProfiles: () => Promise<void>
+  refreshRuntimeState: () => Promise<RunStateView>
+  setRuntimeState: (runtimeState: RunStateView) => void
   switchMode: (mode: RoutingMode) => Promise<void>
   switchOutbound: (target: OutboundTarget) => Promise<void>
   saveRouting: (routing: RoutingConfig) => Promise<boolean>
@@ -163,6 +165,14 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
         set({ actionError: normalizeCommandError(error) })
       }
     },
+
+    refreshRuntimeState: async () => {
+      const runtimeState = await fetchRuntimeState()
+      set({ runtimeState })
+      return runtimeState
+    },
+
+    setRuntimeState: (runtimeState) => set({ runtimeState }),
 
     switchMode: async (mode) => {
       set({ actionError: null })

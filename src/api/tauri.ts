@@ -1,6 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
-import type { ScanProgress } from '@/api/bindings'
+import type { RunStateView_Serialize, ScanProgress } from '@/api/bindings'
 
 interface CommandFailureShape {
   code?: string | null
@@ -37,6 +37,7 @@ export interface AppEventHandlers {
   onChainStateChanged: () => void
   onVergeChanged: () => void
   onProfilesChanged: () => void
+  onRunStateChanged: (state: RunStateView_Serialize) => void
 }
 
 export async function subscribeAppEvents(
@@ -51,6 +52,9 @@ export async function subscribeAppEvents(
     }),
     listen('verge://refresh-profiles', () => {
       handlers.onProfilesChanged()
+    }),
+    listen<RunStateView_Serialize>('verge://run-state-changed', (event) => {
+      handlers.onRunStateChanged(event.payload)
     }),
   ])
 

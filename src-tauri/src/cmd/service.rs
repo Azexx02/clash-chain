@@ -92,7 +92,13 @@ pub async fn uninstall_service() -> CmdResult {
     CoreManager::global()
         .uninstall_service_and_start_sidecar()
         .await
-        .map_err(|error| proxy_aware_coded_error(&error, "SERVICE_UNINSTALL_FAILED"))
+        .map_err(|error| proxy_aware_coded_error(&error, "SERVICE_UNINSTALL_FAILED"))?;
+    crate::process::AsyncHandler::spawn(|| async {
+        crate::core::chain_runtime::ChainRuntimeService::global()
+            .sync_after_core_reload()
+            .await;
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -113,7 +119,13 @@ pub async fn continue_with_sidecar() -> CmdResult {
     crate::core::CoreManager::global()
         .continue_with_sidecar(None)
         .await
-        .map_err(|error| proxy_aware_coded_error(&error, "SERVICE_SIDECAR_FAILED"))
+        .map_err(|error| proxy_aware_coded_error(&error, "SERVICE_SIDECAR_FAILED"))?;
+    crate::process::AsyncHandler::spawn(|| async {
+        crate::core::chain_runtime::ChainRuntimeService::global()
+            .sync_after_core_reload()
+            .await;
+    });
+    Ok(())
 }
 
 #[tauri::command]
