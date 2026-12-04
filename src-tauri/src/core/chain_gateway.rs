@@ -4,7 +4,10 @@ use crate::core::handle::Handle;
 use crate::utils::dirs;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use chain_outbound::{AssetPool, ChainError, ChainWorkspaceConfig, MihomoGateway, SubscriptionAsset, ThroughputSample};
+use chain_outbound::{
+    AssetPool, ChainError, ChainWorkspaceConfig, MihomoGateway, PassivePathTraffic, SubscriptionAsset, ThroughputSample,
+};
+use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig as _};
 use serde_yaml_ng::{Mapping, Value};
 use std::net::{IpAddr, TcpListener};
 use std::path::PathBuf;
@@ -133,6 +136,94 @@ impl MihomoGateway for TauriMihomoGateway {
             })?;
         stream_throughput_sample(self.probe_port, path_obj, url, duration_ms, max_bytes).await
     }
+
+    async fn is_network_online(&self) -> bool {
+        has_active_network_interface()
+    }
+
+    async fn observe_path_traffic(&self, path_obj: &str) -> Option<PassivePathTraffic> {
+        let connections = Handle::mihomo().get_connections().await.ok()?;
+        let now = chrono::Utc::now();
+        let mut stats = PassivePathTraffic::default();
+        for conn in connections.connections.unwrap_or_default() {
+            if !conn.chains.iter().any(|c| c == path_obj) {
+                continue;
+            }
+            stats.active_connections = stats.active_connections.saturating_add(1);
+            stats.total_download_bytes = stats.total_download_bytes.saturating_add(conn.download);
+            stats.total_upload_bytes = stats.total_upload_bytes.saturating_add(conn.upload);
+            let old_enough = chrono::DateTime::parse_from_rfc3339(&conn.start).is_ok_and(|started| {
+                now.signed_duration_since(started.with_timezone(&chrono::Utc)) >= chrono::Duration::seconds(3)
+            });
+            if conn.upload > 0 && conn.download == 0 && old_enough {
+                stats.stalled_connections = stats.stalled_connections.saturating_add(1);
+            }
+        }
+        (stats.active_connections > 0).then_some(stats)
+    }
+}
+
+pub(crate) fn has_active_network_interface() -> bool {
+    let Ok(interfaces) = NetworkInterface::show() else {
+        return true;
+    };
+    interfaces.into_iter().any(|iface| {
+        iface.addr.into_iter().any(|addr| match addr {
+            Addr::V4(v4) => !v4.ip.is_loopback() && !v4.ip.is_link_local() && !v4.ip.is_unspecified(),
+            Addr::V6(v6) => !v6.ip.is_loopback() && !v6.ip.is_unicast_link_local() && !v6.ip.is_unspecified(),
+        })
+    })
+}
+
+pub(crate) async fn select_group_with_retry(group: &str, target: &str) -> std::result::Result<(), String> {
+    let mihomo = Handle::mihomo();
+    for attempt in 0..5 {
+        match mihomo.select_node_for_group(group, target).await {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt < 4 => {
+                let _ = err;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn sync_mihomo_desired_selections(
+    desired: &[(String, String)],
+    telemetry: &std::collections::HashMap<String, chain_outbound::ExitTelemetry>,
+) {
+    for (group, default_target) in desired {
+        let target = group
+            .strip_prefix("_co.")
+            .and_then(|s| s.strip_suffix(".sel"))
+            .and_then(|id| telemetry.get(id))
+            .and_then(|t| t.active_path_obj.as_deref())
+            .unwrap_or(default_target.as_str());
+        if let Err(err) = select_group_with_retry(group, target).await {
+            clash_verge_logging::logging!(
+                warn,
+                clash_verge_logging::Type::Core,
+                "Failed to sync mihomo group {group} -> {target}: {err}"
+            );
+        }
+    }
+}
+
+pub(crate) async fn persist_clash_mode_setting(mode_str: &str) {
+    let mut mapping = Mapping::new();
+    mapping.insert(Value::from("mode"), Value::from(mode_str));
+    let clash = crate::config::Config::clash().await;
+    clash.edit_draft(|d| d.patch_config(&mapping));
+    clash.apply();
+    if let Err(err) = clash.data_arc().save_config().await {
+        clash_verge_logging::logging!(
+            warn,
+            clash_verge_logging::Type::Config,
+            "Failed to persist clash mode: {err:#}"
+        );
+    }
 }
 
 pub(crate) fn allocate_probe_port() -> u16 {
@@ -213,7 +304,7 @@ pub(crate) async fn load_asset_pool(profiles: &IProfiles) -> Result<AssetPool> {
 }
 
 pub(crate) fn overlay_compiled_mapping(base: &mut Mapping, compiled: &Mapping) {
-    for key in ["mode", "proxies", "proxy-groups", "dns", "rules"] {
+    for key in ["mode", "proxies", "proxy-groups", "dns", "sniffer", "rules"] {
         if let Some(val) = compiled.get(key) {
             base.insert(Value::from(key), val.clone());
         }

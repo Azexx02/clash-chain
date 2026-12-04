@@ -56,6 +56,24 @@ fn after_change_clash_mode() {
 
 /// Propagates mihomo PATCH failures so the frontend can roll back its optimistic mode.
 pub async fn change_clash_mode(mode: String) -> Result<(), String> {
+    if matches!(mode.as_str(), "rule" | "global") {
+        let routing_mode = if mode.as_str() == "global" {
+            chain_outbound::RoutingMode::Global
+        } else {
+            chain_outbound::RoutingMode::Rule
+        };
+        crate::core::chain_runtime::ChainRuntimeService::global()
+            .switch_routing_mode(routing_mode)
+            .await
+            .map_err(|err| String::from(err.to_string()))?;
+        tray::Tray::global().update_menu_and_icon().await;
+        let is_auto_close_connection = Config::verge().await.data_arc().auto_close_connection.unwrap_or(false);
+        if is_auto_close_connection {
+            after_change_clash_mode();
+        }
+        return Ok(());
+    }
+
     let mut mapping = Mapping::new();
     mapping.insert(Value::from("mode"), Value::from(mode.as_str()));
     let json_value = serde_json::json!({

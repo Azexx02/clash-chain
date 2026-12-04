@@ -1,10 +1,11 @@
 use crate::bottleneck::refresh_exit_bottleneck;
-use crate::budget::{apply_slot_transition, format_path_label, qualifies_challenger};
+use crate::budget::{apply_slot_transition, format_path_label};
 use crate::dag::CompiledPath;
 use crate::error::ChainError;
 use crate::guard::{Clock, ExitGuardEngine, MihomoGateway};
+use crate::history_filter::{confirm_ranker_winner_live, pick_distinct_and_pinned, qualifies_challenger};
 use crate::model::ProbeSettings;
-use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_path_broken, running_state};
+use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_manual_degraded, is_path_broken, running_state};
 use crate::telemetry::{ExitRuntimeState, FreezeReason, PathOrigin};
 use std::collections::HashSet;
 
@@ -81,7 +82,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .await?;
 
         if !switched {
-            state.telemetry.state = running_state(&active, state.active_path_idx > 0);
+            state.telemetry.state = running_state(&active, is_manual_degraded(&state.info.paths, &active));
             let wait_secs = if state.ranker.bottleneck_detected {
                 BOTTLENECK_BACKOFF_SECS
             } else {
@@ -266,8 +267,28 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             return Ok(false);
         }
 
+        let Some(winner_rtt) = confirm_ranker_winner_live(
+            self.gateway.as_ref(),
+            &winner,
+            active,
+            state.telemetry.last_rtt_ms,
+            probe,
+        )
+        .await
+        else {
+            state
+                .ranker
+                .histories
+                .entry(winner.path_id)
+                .or_default()
+                .consecutive_wins = 0;
+            return Ok(false);
+        };
+
         if let Some(baseline) = state.telemetry.baseline_exit_ip.clone() {
-            let observed = self.gateway.fetch_exit_ip(&winner.obj_name, &probe.ip_echo_url).await?;
+            let Ok(observed) = self.gateway.fetch_exit_ip(&winner.obj_name, &probe.ip_echo_url).await else {
+                return Ok(false);
+            };
             state.telemetry.observed_exit_ip = Some(observed.clone());
             if observed != baseline {
                 state.telemetry.state = ExitRuntimeState::Frozen {
@@ -286,8 +307,9 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .await?;
         state.active_path_idx = winner_idx;
         apply_active_path_meta(&mut state.telemetry, &winner);
+        state.telemetry.last_rtt_ms = Some(winner_rtt);
         state.telemetry.last_throughput_kbps = Some(winner_tp);
-        state.telemetry.state = running_state(&winner, false);
+        state.telemetry.state = running_state(&winner, is_manual_degraded(&state.info.paths, &winner));
         state.telemetry.message = Some(format!("Promoted higher quality path ({winner_tp} Kbps)"));
         state.ranker.cooldown_until_ts = now.saturating_add(QUALITY_COOLDOWN_SECS);
         state.ranker.backoff_step = 0;
@@ -305,29 +327,4 @@ fn eligible_active_path(state: &ExitGuardState) -> Option<CompiledPath> {
         return None;
     }
     state.active_path().cloned()
-}
-
-fn pick_distinct_and_pinned(
-    prior_pool: &[CompiledPath],
-    candidate_pool: &[CompiledPath],
-    pinned_id: Option<&str>,
-    used_ids: &mut HashSet<String>,
-    used_entries: &mut HashSet<String>,
-    picked: &mut Vec<CompiledPath>,
-) {
-    for path in prior_pool {
-        if picked.len() >= 3 {
-            break;
-        }
-        if !used_ids.contains(&path.path_id) && used_entries.insert(path.entry_domain.clone()) {
-            used_ids.insert(path.path_id.clone());
-            picked.push(path.clone());
-        }
-    }
-    if let Some(pid) = pinned_id
-        && let Some(pinned) = candidate_pool.iter().find(|p| p.path_id == pid)
-        && used_ids.insert(pinned.path_id.clone())
-    {
-        picked.push(pinned.clone());
-    }
 }

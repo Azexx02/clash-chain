@@ -1,4 +1,4 @@
-import { Download, FilePlus2, FolderOpen, RefreshCw } from 'lucide-react'
+import { Download, FolderOpen, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import {
@@ -7,6 +7,7 @@ import {
   enhanceProfiles,
   importLocalProfileFile,
   importProfileFromUrl,
+  patchProfileSchedule,
   updateProfileById,
 } from '@/api/routing'
 import { normalizeCommandError } from '@/api/tauri'
@@ -19,15 +20,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import { Input, Textarea } from '@/components/ui/input'
+import { Input } from '@/components/ui/input'
+import { LocalYamlDialog } from '@/features/subscriptions/LocalYamlDialog'
 import { ParsedSubscriptionCard } from '@/features/subscriptions/ParsedSubscriptionCard'
 import { ProfileItemCard } from '@/features/subscriptions/ProfileItemCard'
 import { SubscriptionNodesDialog } from '@/features/subscriptions/SubscriptionNodesDialog'
@@ -166,56 +160,16 @@ export function SubscriptionsFeature() {
             </span>
           </Button>
 
-          <Dialog open={localOpen} onOpenChange={setLocalOpen}>
-            <DialogTrigger asChild>
-              <Button size="sm" variant="outline">
-                <FilePlus2 className="h-3.5 w-3.5" />
-                <span>{t.newLocalYamlBtn}</span>
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>{t.createLocalTitle}</DialogTitle>
-                <DialogDescription>{t.createLocalDesc}</DialogDescription>
-              </DialogHeader>
-              <div className="flex flex-col gap-3 text-xs">
-                <Input
-                  value={localName}
-                  onChange={(e) => setLocalName(e.target.value)}
-                  placeholder={t.localNamePlaceholder}
-                />
-                <Textarea
-                  value={localYaml}
-                  onChange={(e) => setLocalYaml(e.target.value)}
-                  placeholder={
-                    'proxies:\n  - name: "US-Static"\n    type: vless\n...'
-                  }
-                  className="min-h-48 font-mono text-xs"
-                />
-                <div className="flex justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => setLocalOpen(false)}
-                    disabled={busyId === 'create-local'}
-                  >
-                    {t.cancelBtn}
-                  </Button>
-                  <Button
-                    disabled={
-                      !localName.trim() ||
-                      !localYaml.trim() ||
-                      busyId === 'create-local'
-                    }
-                    onClick={handleCreateLocal}
-                  >
-                    {busyId === 'create-local'
-                      ? t.savingBtn
-                      : t.createAndParseBtn}
-                  </Button>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <LocalYamlDialog
+            open={localOpen}
+            busy={busyId === 'create-local'}
+            name={localName}
+            yaml={localYaml}
+            onOpenChange={setLocalOpen}
+            onNameChange={setLocalName}
+            onYamlChange={setLocalYaml}
+            onCreate={handleCreateLocal}
+          />
 
           <Button
             size="sm"
@@ -282,6 +236,15 @@ export function SubscriptionsFeature() {
                   onUpdate={(uid) => {
                     void runAction(`update:${uid}`, async () => {
                       await updateProfileById(uid)
+                    })
+                  }}
+                  onSaveSchedule={(uid, allowAutoUpdate, updateInterval) => {
+                    void runAction(`schedule:${uid}`, async () => {
+                      await patchProfileSchedule(
+                        uid,
+                        allowAutoUpdate,
+                        updateInterval,
+                      )
                     })
                   }}
                   onDelete={(uid) => {

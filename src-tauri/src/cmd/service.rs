@@ -93,6 +93,10 @@ pub async fn uninstall_service() -> CmdResult {
         .uninstall_service_and_start_sidecar()
         .await
         .map_err(|error| proxy_aware_coded_error(&error, "SERVICE_UNINSTALL_FAILED"))?;
+    clash_verge_logging::logging_error!(
+        clash_verge_logging::Type::Tray,
+        Box::pin(crate::core::tray::Tray::global().update_part()).await
+    );
     crate::process::AsyncHandler::spawn(|| async {
         crate::core::chain_runtime::ChainRuntimeService::global()
             .sync_after_core_reload()
@@ -120,6 +124,10 @@ pub async fn continue_with_sidecar() -> CmdResult {
         .continue_with_sidecar(None)
         .await
         .map_err(|error| proxy_aware_coded_error(&error, "SERVICE_SIDECAR_FAILED"))?;
+    clash_verge_logging::logging_error!(
+        clash_verge_logging::Type::Tray,
+        Box::pin(crate::core::tray::Tray::global().update_part()).await
+    );
     crate::process::AsyncHandler::spawn(|| async {
         crate::core::chain_runtime::ChainRuntimeService::global()
             .sync_after_core_reload()

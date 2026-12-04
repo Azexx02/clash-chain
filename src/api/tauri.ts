@@ -53,6 +53,12 @@ export async function subscribeAppEvents(
     listen('verge://refresh-profiles', () => {
       handlers.onProfilesChanged()
     }),
+    listen('verge://timer-updated', () => {
+      handlers.onProfilesChanged()
+    }),
+    listen('profile-update-completed', () => {
+      handlers.onProfilesChanged()
+    }),
     listen<RunStateView_Serialize>('verge://run-state-changed', (event) => {
       handlers.onRunStateChanged(event.payload)
     }),

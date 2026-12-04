@@ -3,7 +3,7 @@ use crate::error::ChainError;
 use crate::gateway::{Clock, MihomoGateway};
 use crate::guard::ExitGuardEngine;
 use crate::pool_slots::is_loopback_path;
-use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_path_broken, running_state};
+use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_manual_degraded, is_path_broken, running_state};
 use crate::telemetry::{ExitRuntimeState, FreezeReason, PathOrigin};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,18 +50,33 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         let current_score = rtt_map
             .get(&current_idx)
             .map(|&rtt| scored_rtt(rtt, active_path.hops.len()));
+        let upgrading_from_auto = matches!(
+            active_path.origin,
+            PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct
+        );
+        let has_manual_backup_rtt = candidates
+            .iter()
+            .any(|(idx, p)| p.origin == PathOrigin::ManualBackup && rtt_map.contains_key(idx));
         let best = candidates
             .iter()
+            .filter(|(idx, _)| !(upgrading_from_auto && has_manual_backup_rtt && *idx == current_idx))
             .filter_map(|(idx, path)| {
                 let &rtt = rtt_map.get(idx)?;
                 Some((*idx, path, scored_rtt(rtt, path.hops.len()), rtt))
             })
             .min_by_key(|(idx, _, score, _)| (*score, *idx));
 
-        let Some((winner_idx, winner_path, winner_score, winner_rtt)) = best else {
+        let Some((winner_idx, winner_path, winner_score, _winner_rtt)) = best else {
             return Ok(false);
         };
-        if !qualifies_rtt_switch(winner_idx, winner_score, current_idx, current_score) {
+        if !qualifies_rtt_switch(
+            winner_idx,
+            winner_score,
+            winner_path.origin,
+            current_idx,
+            current_score,
+            active_path.origin,
+        ) {
             if let Some(&cur_rtt) = rtt_map.get(&current_idx) {
                 let mut state = lock.lock().await;
                 if state
@@ -76,6 +91,25 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                     self.bump_revision();
                 }
             }
+            return Ok(false);
+        }
+
+        let Ok(confirmed_rtt) = self
+            .gateway
+            .delay_proxy(&winner_path.obj_name, &target_url, REOPT_TIMEOUT_MS)
+            .await
+        else {
+            return Ok(false);
+        };
+        let confirmed_score = scored_rtt(confirmed_rtt, winner_path.hops.len());
+        if !qualifies_rtt_switch(
+            winner_idx,
+            confirmed_score,
+            winner_path.origin,
+            current_idx,
+            current_score,
+            active_path.origin,
+        ) {
             return Ok(false);
         }
 
@@ -118,10 +152,10 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             if still_valid && !frozen {
                 state.active_path_idx = winner_idx;
                 apply_active_path_meta(&mut state.telemetry, winner_path);
-                state.telemetry.last_rtt_ms = Some(winner_rtt);
+                state.telemetry.last_rtt_ms = Some(confirmed_rtt);
                 state.telemetry.last_check_ts = Some(now);
-                state.telemetry.state = running_state(winner_path, winner_idx > 0);
-                state.telemetry.message = Some(format!("Switched to lower-latency path ({winner_rtt} ms)"));
+                state.telemetry.state = running_state(winner_path, is_manual_degraded(&state.info.paths, winner_path));
+                state.telemetry.message = Some(format!("Switched to lower-latency path ({confirmed_rtt} ms)"));
                 state.ranker.cooldown_until_ts = now.saturating_add(REOPT_COOLDOWN_SECS);
                 true
             } else {
@@ -150,7 +184,12 @@ fn prepare_reopt_candidates(state: &ExitGuardState, now: u64) -> Option<ReoptPre
         return None;
     }
     let current_idx = state.active_path_idx;
-    let manual_backup_tier = active.origin == PathOrigin::ManualBackup;
+    let has_healthy_manual_backup = state
+        .info
+        .paths
+        .iter()
+        .any(|p| p.origin == PathOrigin::ManualBackup && !is_path_broken(state, p, now));
+    let manual_backup_tier = active.origin == PathOrigin::ManualBackup || has_healthy_manual_backup;
 
     let raw: Vec<(usize, CompiledPath)> = state
         .info
@@ -166,7 +205,7 @@ fn prepare_reopt_candidates(state: &ExitGuardState, now: u64) -> Option<ReoptPre
                     PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct
                 )
             };
-            in_tier && (*idx == current_idx || !is_path_broken(state, p, now))
+            *idx == current_idx || (in_tier && !is_path_broken(state, p, now))
         })
         .map(|(idx, p)| (idx, p.clone()))
         .collect();
@@ -196,9 +235,24 @@ const fn scored_rtt(rtt: u32, hops_len: usize) -> u32 {
     }
 }
 
-fn qualifies_rtt_switch(best_idx: usize, best_score: u32, current_idx: usize, current_score: Option<u32>) -> bool {
+fn qualifies_rtt_switch(
+    best_idx: usize,
+    best_score: u32,
+    best_origin: PathOrigin,
+    current_idx: usize,
+    current_score: Option<u32>,
+    current_origin: PathOrigin,
+) -> bool {
     if best_idx == current_idx {
         return false;
+    }
+    if best_origin == PathOrigin::ManualBackup
+        && matches!(
+            current_origin,
+            PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct
+        )
+    {
+        return true;
     }
     let Some(cur) = current_score else {
         return true;

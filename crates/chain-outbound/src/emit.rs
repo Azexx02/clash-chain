@@ -2,9 +2,10 @@ use crate::asset::{AssetPool, PhysicalNode};
 use crate::compiler::CompiledExitInfo;
 use crate::custom_groups::compile_proxy_groups;
 use crate::dag::CompiledPath;
+use crate::dns::{build_managed_dns, build_managed_sniffer};
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{ChainExitConfig, ChainWorkspaceConfig, OutboundTarget, RoutingMode};
-use crate::rules::{build_managed_dns, build_mode_2a_rules_with_groups};
+use crate::rules::build_mode_2a_rules_with_groups;
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::{HashMap, HashSet};
@@ -103,6 +104,7 @@ pub(crate) fn finalize_mode_2a_config(
         compiled_proxies,
         proxy_groups,
         build_managed_dns(pool),
+        build_managed_sniffer(),
         rules,
     )
 }
@@ -155,8 +157,21 @@ fn resolve_outbound_target(
     }
 }
 
+fn ordered_group_members(visible: &[String], target: &str) -> Vec<String> {
+    let mut members = Vec::with_capacity(visible.len() + 1);
+    if !target.is_empty() {
+        members.push(target.to_owned());
+    }
+    for item in visible {
+        if item != target {
+            members.push(item.clone());
+        }
+    }
+    members
+}
+
 pub(crate) fn build_default_outbound_group(visible: &[String], target: &str) -> Value {
-    let mut members = visible.to_vec();
+    let mut members = ordered_group_members(visible, target);
     if target == "REJECT" && !members.iter().any(|m| m == "REJECT") {
         members.push("REJECT".to_owned());
     }
@@ -165,7 +180,7 @@ pub(crate) fn build_default_outbound_group(visible: &[String], target: &str) -> 
 
 pub(crate) fn build_global_group(visible: &[String], target: &str) -> Value {
     // Explicit GLOBAL override: exclude all hidden _co.*.u*/p*/r2*/direct/probe_sel path objects.
-    let mut members = visible.to_vec();
+    let mut members = ordered_group_members(visible, target);
     if target == "REJECT" && !members.iter().any(|m| m == "REJECT") {
         members.push("REJECT".to_owned());
     }
@@ -194,6 +209,7 @@ pub(crate) fn assemble_mihomo_mapping(
     proxies: Vec<Value>,
     proxy_groups: Vec<Value>,
     dns: Mapping,
+    sniffer: Mapping,
     rules: Vec<String>,
 ) -> Mapping {
     let mut cfg = Mapping::new();
@@ -205,6 +221,7 @@ pub(crate) fn assemble_mihomo_mapping(
     cfg.insert(Value::from("proxies"), Value::Sequence(proxies));
     cfg.insert(Value::from("proxy-groups"), Value::Sequence(proxy_groups));
     cfg.insert(Value::from("dns"), Value::Mapping(dns));
+    cfg.insert(Value::from("sniffer"), Value::Mapping(sniffer));
     cfg.insert(
         Value::from("listeners"),
         Value::Sequence(vec![probe_listener_value(probe_port)]),

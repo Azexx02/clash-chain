@@ -23,6 +23,19 @@ const fn combine_origin(a: ManualEdgePriority, b: ManualEdgePriority) -> PathOri
     }
 }
 
+pub(crate) fn has_custom_anchored_routes(exit: &ChainExitConfig) -> bool {
+    exit.manual_route
+        .edges
+        .iter()
+        .any(|e| e.from == GraphEndpoint::Local || e.to == GraphEndpoint::Exit)
+        || exit
+            .manual_route
+            .primary
+            .iter()
+            .chain(exit.manual_route.backups.iter())
+            .any(|s| s.mode != crate::model::ManualPathMode::FixedSegment)
+}
+
 pub(crate) fn compile_graph_paths(
     exit: &ChainExitConfig,
     pool: &AssetPool,

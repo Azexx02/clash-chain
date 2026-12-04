@@ -1,6 +1,6 @@
 use crate::asset::{AssetPool, PhysicalNode};
 use crate::dag::{CompiledPath, build_compiled_path, push_unique_path};
-use crate::graph_compile::compile_graph_paths;
+use crate::graph_compile::{compile_graph_paths, has_custom_anchored_routes};
 use crate::model::{
     ChainExitConfig, DirectToExitPolicy, ManualPathMode, ManualPathSpec, NodeRef, RelayPoolConfig, RelaySourceItem,
     RelayTierMode,
@@ -51,7 +51,7 @@ pub fn build_exit_paths_with_excludes(
         }
     }
 
-    if exit.direct_to_exit != DirectToExitPolicy::Off {
+    if exit.direct_to_exit != DirectToExitPolicy::Off && !has_custom_anchored_routes(exit) {
         push_unique_path(
             &mut paths,
             &mut seen_path_ids,

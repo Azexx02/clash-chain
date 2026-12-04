@@ -22,6 +22,11 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
+import {
+  canToggleTun,
+  getTunAvailability,
+  getTunStatusKey,
+} from '@/features/settings/serviceState'
 import { type MessageMap, useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { type ServiceActionKind, useServiceStore } from '@/stores/serviceStore'
@@ -106,6 +111,7 @@ export function ServiceModeCard() {
   const verge = useRoutingStore((s) => s.verge)
   const clashInfo = useRoutingStore((s) => s.clashInfo)
   const runtimeState = useRoutingStore((s) => s.runtimeState)
+  const vergePatching = useRoutingStore((s) => s.vergePatching)
   const patchVerge = useRoutingStore((s) => s.patchVerge)
 
   const opState = useServiceStore((s) => s.opState)
@@ -118,11 +124,16 @@ export function ServiceModeCard() {
 
   const service = runtimeState?.service
   const mode = runtimeState?.mode
-  const busy =
-    opState.status === 'working' ||
-    Boolean(runtimeState?.opInFlight) ||
-    service === 'unknown' ||
-    service === undefined
+  const serviceWorking =
+    opState.status === 'working' || Boolean(runtimeState?.opInFlight)
+  const busy = serviceWorking || service === 'unknown' || service === undefined
+  const tunAvailability = getTunAvailability(runtimeState, serviceWorking)
+  const tunStatus = t[getTunStatusKey(tunAvailability)]
+  const tunToggleAllowed = canToggleTun(
+    runtimeState,
+    serviceWorking || vergePatching,
+    Boolean(verge?.enable_tun_mode),
+  )
 
   return (
     <Card>
@@ -297,6 +308,7 @@ export function ServiceModeCard() {
           <span>{t.settingsSysProxyLabel}</span>
           <Switch
             checked={Boolean(verge?.enable_system_proxy)}
+            disabled={vergePatching}
             onCheckedChange={(checked) => {
               void patchVerge({ enable_system_proxy: checked })
             }}
@@ -306,23 +318,23 @@ export function ServiceModeCard() {
         <div className="flex flex-col gap-1 rounded-md border border-border px-3 py-2">
           <div className="flex items-center justify-between">
             <span>
-              {t.settingsTunLabel} (
-              {runtimeState?.tunCapable
-                ? t.settingsTunReady
-                : t.settingsTunNeedAdmin}
-              )
+              {t.settingsTunLabel} ({tunStatus})
             </span>
             <Switch
               checked={Boolean(verge?.enable_tun_mode)}
-              disabled={!runtimeState?.tunCapable}
+              disabled={!tunToggleAllowed}
               onCheckedChange={(checked) => {
                 void patchVerge({ enable_tun_mode: checked })
               }}
             />
           </div>
-          {!runtimeState?.tunCapable && (
+          {tunAvailability !== 'ready' && (
             <span className="text-[11px] text-muted-foreground">
-              {t.settingsTunNeedAdminHint}
+              {tunAvailability === 'needService'
+                ? t.settingsTunNeedAdminHint
+                : tunAvailability === 'switching'
+                  ? t.tunSwitchingDesc
+                  : t.tunNeedSwitchDesc}
             </span>
           )}
         </div>

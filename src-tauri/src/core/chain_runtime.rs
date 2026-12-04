@@ -1,7 +1,8 @@
 use crate::config::{Config, IProfiles};
 use crate::core::CoreManager;
 use crate::core::chain_gateway::{
-    TauriMihomoGateway, allocate_probe_port, load_asset_pool, overlay_compiled_mapping, persist_workspace,
+    TauriMihomoGateway, allocate_probe_port, load_asset_pool, overlay_compiled_mapping, persist_clash_mode_setting,
+    persist_workspace, sync_mihomo_desired_selections,
 };
 use crate::core::chain_scan::ScanRegistry;
 use crate::core::manager::RunningMode;
@@ -15,7 +16,7 @@ use chain_outbound::{
     RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace, validate_exit_dag_with_pool,
 };
 use clash_verge_logging::{Type, logging, logging_error};
-use serde_yaml_ng::{Mapping, Value};
+use serde_yaml_ng::Mapping;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -43,6 +44,7 @@ pub struct ChainRuntimeService {
     supervisor: GuardSupervisor,
     pub(crate) scans: ScanRegistry,
     lifecycle_token: parking_lot::Mutex<CancellationToken>,
+    sync_lock: tokio::sync::Mutex<()>,
 }
 
 impl ChainRuntimeService {
@@ -60,6 +62,7 @@ impl ChainRuntimeService {
             supervisor: GuardSupervisor::new(),
             scans: ScanRegistry::default(),
             lifecycle_token: parking_lot::Mutex::new(CancellationToken::new()),
+            sync_lock: tokio::sync::Mutex::const_new(()),
         }
     }
 
@@ -111,7 +114,18 @@ impl ChainRuntimeService {
         Ok(base_config)
     }
 
+    pub async fn desired_global_target(&self) -> Option<String> {
+        let guard = self.last_compilation.read().await;
+        guard
+            .as_ref()?
+            .desired_selections
+            .iter()
+            .find(|(group, _)| group == "GLOBAL")
+            .map(|(_, target)| target.clone())
+    }
+
     pub async fn sync_after_core_reload(&self) {
+        let _sync_guard = self.sync_lock.lock().await;
         let compiled = self.last_compilation.read().await.clone();
         let Some(compiled) = compiled else {
             return;
@@ -120,23 +134,8 @@ impl ChainRuntimeService {
         self.guard.sync_compilation(&compiled, probe.clone()).await;
 
         if !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
-            let mihomo = Handle::mihomo();
             let telemetry = self.guard.snapshot_telemetry().await;
-            for (group, default_target) in &compiled.desired_selections {
-                let target = group
-                    .strip_prefix("_co.")
-                    .and_then(|s| s.strip_suffix(".sel"))
-                    .and_then(|id| telemetry.get(id))
-                    .and_then(|t| t.active_path_obj.as_deref())
-                    .unwrap_or(default_target.as_str());
-                if let Err(err) = mihomo.select_node_for_group(group, target).await {
-                    logging!(
-                        warn,
-                        Type::Core,
-                        "Failed to sync mihomo group {group} -> {target}: {err}"
-                    );
-                }
-            }
+            sync_mihomo_desired_selections(&compiled.desired_selections, &telemetry).await;
         }
 
         if probe.enabled {
@@ -233,24 +232,23 @@ impl ChainRuntimeService {
     }
 
     pub async fn switch_routing_mode(&self, mode: RoutingMode) -> Result<ChainSnapshotView> {
-        let view = self
-            .mutate_workspace(|ws| {
-                ws.routing.mode = mode;
-                Ok(())
-            })
-            .await?;
         let mode_str = match mode {
             RoutingMode::Rule => "rule",
             RoutingMode::Global => "global",
         };
-        let mut mapping = Mapping::new();
-        mapping.insert(Value::from("mode"), Value::from(mode_str));
-        let clash = Config::clash().await;
-        clash.edit_draft(|d| d.patch_config(&mapping));
-        clash.apply();
-        if let Err(err) = clash.data_arc().save_config().await {
-            logging!(warn, Type::Config, "Failed to persist clash mode: {err:#}");
-        }
+        persist_clash_mode_setting(mode_str).await;
+        let view = self
+            .mutate_workspace(|ws| {
+                if mode == RoutingMode::Global
+                    && ws.routing.global_outbound == OutboundTarget::Direct
+                    && ws.routing.default_outbound != OutboundTarget::Direct
+                {
+                    ws.routing.global_outbound = ws.routing.default_outbound.clone();
+                }
+                ws.routing.mode = mode;
+                Ok(())
+            })
+            .await?;
         announce(Refresh::Clash);
         Ok(view)
     }

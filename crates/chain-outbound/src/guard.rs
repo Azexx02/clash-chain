@@ -4,10 +4,12 @@ use crate::dag::CompiledPath;
 use crate::error::ChainError;
 pub use crate::gateway::{Clock, MihomoGateway, SystemClock};
 use crate::history::HistoryStore;
+use crate::history_filter::evaluate_passive_liveness;
 use crate::model::ProbeSettings;
+use crate::state_sync::{PreservedExitRuntime, apply_preserved_state, ordered_failover_indices};
 use crate::supervisor::{
-    ExitGuardState, apply_active_path_meta, diagnose_distinct_entry_fault, is_path_broken, running_state,
-    trip_breakers, try_recover_manual_primary,
+    ExitGuardState, apply_active_path_meta, diagnose_distinct_entry_fault, is_manual_degraded, is_path_broken,
+    running_state, trip_breakers, try_recover_manual_primary,
 };
 use crate::telemetry::{ExitRuntimeState, ExitTelemetry, FreezeReason, PathOrigin};
 use std::collections::{BTreeSet, HashMap};
@@ -61,16 +63,39 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         *self.static_active_exit_ids.write().await = compilation.active_exit_ids.clone();
         *self.active_exit_ids.write().await = compilation.active_exit_ids.clone();
 
+        let prev_handles: Vec<(String, Arc<Mutex<ExitGuardState>>)> = {
+            let mut guard = self.exits.write().await;
+            guard.drain().collect()
+        };
+        let mut preserved = HashMap::with_capacity(prev_handles.len());
+        for (exit_id, lock) in prev_handles {
+            match Arc::try_unwrap(lock) {
+                Ok(mutex) => {
+                    preserved.insert(exit_id, PreservedExitRuntime::capture(mutex.into_inner()));
+                }
+                Err(lock) => {
+                    let guard = lock.lock().await;
+                    preserved.insert(exit_id, PreservedExitRuntime::snapshot(&guard));
+                }
+            }
+        }
+
+        let now = self.clock.now_unix_secs();
         let baselines = self.baselines.read().await.clone();
         let mut next = HashMap::new();
         for (exit_id, info) in &compilation.compiled_exits {
             let is_active = compilation.active_exit_ids.contains(exit_id);
             let mut state = ExitGuardState::new(info.clone(), is_active, baselines.get(exit_id).cloned());
             if is_active && info.healthy && !info.paused {
-                let idx = self.pick_cold_start_path_idx(info).await;
-                if idx > 0 && idx < state.info.paths.len() {
-                    state.active_path_idx = idx;
-                    apply_active_path_meta(&mut state.telemetry, &state.info.paths[idx]);
+                let restored = preserved
+                    .remove(exit_id)
+                    .is_some_and(|prev| apply_preserved_state(&mut state, prev, now));
+                if !restored {
+                    let idx = self.pick_cold_start_path_idx(info).await;
+                    if idx > 0 && idx < state.info.paths.len() {
+                        state.active_path_idx = idx;
+                        apply_active_path_meta(&mut state.telemetry, &state.info.paths[idx]);
+                    }
                 }
             }
             next.insert(exit_id.clone(), Arc::new(Mutex::new(state)));
@@ -78,6 +103,14 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         *self.exits.write().await = next;
         self.verified_ip_cache.write().await.clear();
         self.bump_revision();
+    }
+
+    pub async fn has_pending_failure(&self, exit_id: &str) -> bool {
+        let Some(lock) = self.exits.read().await.get(exit_id).cloned() else {
+            return false;
+        };
+        let state = lock.lock().await;
+        state.telemetry.consecutive_failures > 0
     }
 
     pub async fn snapshot_telemetry(&self) -> HashMap<String, ExitTelemetry> {
@@ -125,6 +158,18 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         let now = self.clock.now_unix_secs();
         state.telemetry.last_check_ts = Some(now);
 
+        if let Some(traffic) = self.gateway.observe_path_traffic(&active.obj_name).await
+            && evaluate_passive_liveness(&mut state, &active, &traffic, now)
+        {
+            state.telemetry.consecutive_failures = 0;
+            state.telemetry.message = None;
+            state.telemetry.state = running_state(&active, is_manual_degraded(&state.info.paths, &active));
+            try_recover_manual_primary(self.gateway.as_ref(), &mut state, &probe, &target_url, now).await?;
+            drop(state);
+            self.bump_revision();
+            return Ok(());
+        }
+
         match self
             .gateway
             .delay_proxy(&active.obj_name, &target_url, PROBE_TIMEOUT_MS)
@@ -157,6 +202,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         target_url: &str,
         now: u64,
     ) -> Result<(), ChainError> {
+        state.last_active_rtt_ts = Some(now);
         state.telemetry.consecutive_failures = 0;
         state.telemetry.last_rtt_ms = Some(rtt);
         state.telemetry.message = None;
@@ -170,7 +216,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             state.telemetry.baseline_exit_ip = Some(ip.clone());
             state.telemetry.observed_exit_ip = Some(ip);
         }
-        state.telemetry.state = running_state(active, state.active_path_idx > 0);
+        state.telemetry.state = running_state(active, is_manual_degraded(&state.info.paths, active));
         try_recover_manual_primary(self.gateway.as_ref(), state, probe, target_url, now).await
     }
 
@@ -192,12 +238,12 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             state.target_idx = alt_idx;
             state.telemetry.consecutive_failures = 0;
             state.telemetry.message = Some("Primary probe target throttled; switched to backup target".to_owned());
-            state.telemetry.state = running_state(active, state.active_path_idx > 0);
+            state.telemetry.state = running_state(active, is_manual_degraded(&state.info.paths, active));
             return Ok(());
         }
 
         trip_breakers(state, active, now);
-        if let Some((idx, candidate)) = self.pick_healthy_candidate(state, probe, now).await? {
+        if let Some((idx, candidate, rtt)) = self.pick_healthy_candidate(state, probe, now).await? {
             self.gateway
                 .select_group_proxy(&state.info.selector_group, &candidate.obj_name)
                 .await?;
@@ -205,12 +251,14 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             state.last_failover_ts = Some(now);
             state.primary_recovery_streak = 0;
             state.telemetry.consecutive_failures = 0;
+            state.telemetry.last_rtt_ms = Some(rtt);
+            let is_degraded = is_manual_degraded(&state.info.paths, &candidate);
             apply_active_path_meta(&mut state.telemetry, &candidate);
             state.telemetry.state = if matches!(candidate.origin, PathOrigin::ManualPrimary | PathOrigin::ManualBackup)
             {
                 ExitRuntimeState::ManualRunning {
                     active_path_obj: candidate.obj_name,
-                    degraded: idx > 0,
+                    degraded: is_degraded,
                 }
             } else {
                 ExitRuntimeState::DegradedGuard {
@@ -247,22 +295,23 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         state: &mut ExitGuardState,
         probe: &ProbeSettings,
         now: u64,
-    ) -> Result<Option<(usize, CompiledPath)>, ChainError> {
+    ) -> Result<Option<(usize, CompiledPath, u32)>, ChainError> {
         let target_url = active_target_url(probe, state.target_idx);
         let paths = state.info.paths.clone();
+        let order = ordered_failover_indices(&paths, state.active_path_idx, state.info.strict_manual_only);
 
-        for (idx, path) in paths.iter().enumerate() {
-            if idx == state.active_path_idx || is_path_broken(state, path, now) {
+        for idx in order {
+            let Some(path) = paths.get(idx) else { continue };
+            if is_path_broken(state, path, now) {
                 continue;
             }
-            if self
+            let Ok(rtt) = self
                 .gateway
                 .delay_proxy(&path.obj_name, &target_url, PROBE_TIMEOUT_MS)
                 .await
-                .is_err()
-            {
+            else {
                 continue;
-            }
+            };
             if let Some(baseline) = &state.telemetry.baseline_exit_ip {
                 let Ok(observed) = self.gateway.fetch_exit_ip(&path.obj_name, &probe.ip_echo_url).await else {
                     continue;
@@ -279,7 +328,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                     return Ok(None);
                 }
             }
-            return Ok(Some((idx, path.clone())));
+            return Ok(Some((idx, path.clone(), rtt)));
         }
         Ok(None)
     }

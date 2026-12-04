@@ -100,10 +100,6 @@ export const useServiceStore = create<ServiceStoreState>((set) => ({
     })
     try {
       const outcome = await invokeInstallKind(kind)
-      await useRoutingStore
-        .getState()
-        .refreshRuntimeState()
-        .catch(() => null)
 
       if (outcome.status === 'sidecar') {
         await syncStoresAfterServiceChange()

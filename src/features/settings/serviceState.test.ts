@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { RunStateView } from '@/api/routing'
 import {
   canContinueWithSidecar,
+  canToggleTun,
+  getTunAvailability,
   resolveServiceRemedy,
 } from '@/features/settings/serviceState'
 
@@ -102,5 +104,78 @@ describe('canContinueWithSidecar', () => {
         makeState({ service: 'versionMismatch', mode: 'Sidecar' }),
       ),
     ).toBe(false)
+  })
+})
+
+describe('TUN availability guards', () => {
+  it('returns needService when runtime state is absent or TUN incapable', () => {
+    expect(getTunAvailability(null, false)).toBe('needService')
+    expect(
+      getTunAvailability(
+        makeState({ service: 'notInstalled', tunCapable: false }),
+        false,
+      ),
+    ).toBe('needService')
+    expect(canToggleTun(null, false, false)).toBe(false)
+    expect(
+      canToggleTun(
+        makeState({ service: 'notInstalled', tunCapable: false }),
+        false,
+        false,
+      ),
+    ).toBe(false)
+  })
+
+  it('requires switching when service is ready but core runs in Sidecar', () => {
+    const state = makeState({
+      service: 'ready',
+      mode: 'Sidecar',
+      tunCapable: true,
+    })
+    expect(getTunAvailability(state, false)).toBe('needSwitch')
+    expect(canToggleTun(state, false, false)).toBe(false)
+    expect(canToggleTun(state, false, true)).toBe(true)
+  })
+
+  it('allows toggling TUN once core settles in Service mode', () => {
+    const state = makeState({
+      service: 'ready',
+      mode: 'Service',
+      tunCapable: true,
+    })
+    expect(getTunAvailability(state, false)).toBe('ready')
+    expect(canToggleTun(state, false, false)).toBe(true)
+    expect(canToggleTun(state, false, true)).toBe(true)
+  })
+
+  it('locks TUN switching while service or config transition is in flight', () => {
+    const ready = makeState({
+      service: 'ready',
+      mode: 'Service',
+      tunCapable: true,
+    })
+    expect(getTunAvailability(ready, true)).toBe('switching')
+    expect(canToggleTun(ready, true, false)).toBe(false)
+    expect(canToggleTun(ready, true, true)).toBe(false)
+
+    const opInFlight = makeState({
+      service: 'ready',
+      mode: 'Service',
+      tunCapable: true,
+      opInFlight: true,
+    })
+    expect(getTunAvailability(opInFlight, false)).toBe('switching')
+    expect(canToggleTun(opInFlight, false, false)).toBe(false)
+  })
+
+  it('allows admin sidecar to toggle TUN immediately', () => {
+    const adminSidecar = makeState({
+      service: 'notInstalled',
+      mode: 'Sidecar',
+      isAdmin: true,
+      tunCapable: true,
+    })
+    expect(getTunAvailability(adminSidecar, false)).toBe('ready')
+    expect(canToggleTun(adminSidecar, false, false)).toBe(true)
   })
 })

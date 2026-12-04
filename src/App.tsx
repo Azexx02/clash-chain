@@ -45,6 +45,7 @@ export function App() {
   const refreshChain = useRoutingStore((s) => s.refreshChain)
   const refreshVerge = useRoutingStore((s) => s.refreshVerge)
   const refreshProfiles = useRoutingStore((s) => s.refreshProfiles)
+  const refreshRuntimeState = useRoutingStore((s) => s.refreshRuntimeState)
   const setRuntimeState = useRoutingStore((s) => s.setRuntimeState)
   const checkFallbackNotice = useServiceStore((s) => s.checkFallbackNotice)
   const initTheme = useThemeStore((s) => s.initTheme)
@@ -75,6 +76,7 @@ export function App() {
         fn()
       } else {
         unlisten = fn
+        void refreshRuntimeState().catch(() => null)
       }
     })
 
@@ -90,6 +92,7 @@ export function App() {
     initTheme,
     refreshChain,
     refreshProfiles,
+    refreshRuntimeState,
     refreshVerge,
     setRuntimeState,
   ])

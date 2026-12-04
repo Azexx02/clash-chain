@@ -13,9 +13,15 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { ExitStatusCard } from '@/features/home/ExitStatusCard'
 import { RegularNodeTile } from '@/features/home/RegularNodeTile'
+import {
+  canToggleTun,
+  getTunAvailability,
+  getTunHomeDescKey,
+} from '@/features/settings/serviceState'
 import { cn } from '@/lib/utils'
 import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
+import { useServiceStore } from '@/stores/serviceStore'
 import { useTelemetryStore } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
@@ -41,10 +47,14 @@ export function HomeFeature() {
   const verge = useRoutingStore((s) => s.verge)
   const runtimeState = useRoutingStore((s) => s.runtimeState)
   const clashInfo = useRoutingStore((s) => s.clashInfo)
+  const vergePatching = useRoutingStore((s) => s.vergePatching)
   const switchMode = useRoutingStore((s) => s.switchMode)
   const switchOutbound = useRoutingStore((s) => s.switchOutbound)
   const patchVerge = useRoutingStore((s) => s.patchVerge)
 
+  const serviceWorking =
+    useServiceStore((s) => s.opState.status === 'working') ||
+    Boolean(runtimeState?.opInFlight)
   const chainExits = useTopologyStore((s) => s.chainExits)
   const subscriptions = useTopologyStore((s) => s.subscriptions)
   const subscriptionExcludedNodes = useTopologyStore(
@@ -57,6 +67,13 @@ export function HomeFeature() {
   if (!routing) {
     return null
   }
+
+  const tunAvailability = getTunAvailability(runtimeState, serviceWorking)
+  const tunToggleAllowed = canToggleTun(
+    runtimeState,
+    serviceWorking || vergePatching,
+    verge?.enable_tun_mode === true,
+  )
 
   const isGlobal = routing.mode === 'global'
   const currentTarget = isGlobal
@@ -120,6 +137,7 @@ export function HomeFeature() {
             </div>
             <Switch
               checked={verge?.enable_system_proxy === true}
+              disabled={vergePatching}
               onCheckedChange={(checked) => {
                 void patchVerge({ enable_system_proxy: checked })
               }}
@@ -132,11 +150,12 @@ export function HomeFeature() {
             <div>
               <CardTitle>{t.tunTitle}</CardTitle>
               <CardDescription>
-                {runtimeState?.tunCapable ? t.tunReadyDesc : t.tunNeedAdminDesc}
+                {t[getTunHomeDescKey(tunAvailability)]}
               </CardDescription>
             </div>
             <Switch
               checked={verge?.enable_tun_mode === true}
+              disabled={!tunToggleAllowed}
               onCheckedChange={(checked) => {
                 void patchVerge({ enable_tun_mode: checked })
               }}

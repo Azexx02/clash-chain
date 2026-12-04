@@ -49,6 +49,25 @@ export function updateProfileById(uid: string): Promise<null> {
   return invokeSafe(() => commands.updateProfile(uid, null))
 }
 
+export function patchProfileSchedule(
+  uid: string,
+  allowAutoUpdate: boolean,
+  updateInterval: number | null,
+): Promise<null> {
+  return invokeSafe(() =>
+    commands.patchProfile(uid, {
+      option: {
+        allow_auto_update: allowAutoUpdate,
+        update_interval: updateInterval,
+      },
+    }),
+  )
+}
+
+export function fetchNextUpdateTime(uid: string): Promise<number | null> {
+  return invokeSafe(() => commands.getNextUpdateTime(uid))
+}
+
 export function deleteProfileById(uid: string): Promise<null> {
   return invokeSafe(() => commands.deleteProfile(uid))
 }

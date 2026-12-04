@@ -6,7 +6,6 @@ use crate::model::{
     ServicePackId, default_cn_direct_rules,
 };
 use crate::telemetry::{AlertSeverity, CompileAlert};
-use serde_yaml_ng::{Mapping, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 
@@ -21,32 +20,7 @@ pub(crate) const LAN_RULES: &[&str] = &[
     "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
 ];
 
-#[must_use]
-pub fn build_managed_dns(_pool: &AssetPool) -> Mapping {
-    let mut dns = Mapping::new();
-    dns.insert(Value::from("enable"), Value::from(true));
-    dns.insert(Value::from("ipv6"), Value::from(false));
-    dns.insert(Value::from("enhanced-mode"), Value::from("redir-host"));
-    dns.insert(Value::from("respect-rules"), Value::from(true));
-    dns.insert(
-        Value::from("default-nameserver"),
-        seq_str(&["223.5.5.5", "119.29.29.29"]),
-    );
-    dns.insert(
-        Value::from("nameserver"),
-        seq_str(&["https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"]),
-    );
-    dns.insert(
-        Value::from("direct-nameserver"),
-        seq_str(&["223.5.5.5", "119.29.29.29"]),
-    );
-    // mihomo requires non-empty proxy-server-nameserver whenever respect-rules is true.
-    dns.insert(
-        Value::from("proxy-server-nameserver"),
-        seq_str(&["223.5.5.5", "119.29.29.29"]),
-    );
-    dns
-}
+pub use crate::dns::build_managed_dns;
 
 pub(crate) fn build_mode_2a_rules_with_groups(
     workspace: &ChainWorkspaceConfig,
@@ -343,8 +317,4 @@ fn normalize_rule_line(raw: &str, action: &str) -> Option<String> {
         [kind, pattern, third] if *third == "no-resolve" => Some(format!("{kind},{pattern},{action},no-resolve")),
         _ => Some(trimmed.to_owned()),
     }
-}
-
-fn seq_str(items: &[&str]) -> Value {
-    Value::Sequence(items.iter().map(|s| Value::from(*s)).collect())
 }

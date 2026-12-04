@@ -7,6 +7,7 @@ pub mod budget;
 pub mod compiler;
 pub mod custom_groups;
 pub mod dag;
+pub mod dns;
 pub mod emit;
 pub mod error;
 pub mod fingerprint;
@@ -15,6 +16,7 @@ pub mod graph_compile;
 pub mod graph_validate;
 pub mod guard;
 pub mod history;
+pub mod history_filter;
 pub mod initial_probe;
 pub mod ip_verify;
 pub mod model;
@@ -29,6 +31,7 @@ pub mod routing_model;
 pub mod rules;
 pub mod scan_stage1;
 pub mod scan_types;
+pub mod state_sync;
 pub mod supervisor;
 pub mod telemetry;
 
@@ -38,6 +41,7 @@ pub use compiler::{CompilationOutput, CompiledExitInfo, compile_mode_2a, compile
 pub use dag::{CompiledPath, validate_exit_dag, validate_exit_dag_with_pool};
 pub use error::ChainError;
 pub use fingerprint::compute_proxy_fingerprint;
+pub use gateway::PassivePathTraffic;
 pub use guard::{Clock, ExitGuardEngine, MihomoGateway, SystemClock};
 pub use history::{HistoryStore, PathPriorRecord, TimeSlot, compute_env_fingerprint};
 pub use model::{

@@ -3,7 +3,6 @@ use crate::dag::CompiledPath;
 use crate::error::ChainError;
 use crate::gateway::{Clock, MihomoGateway};
 use crate::guard::ExitGuardEngine;
-use crate::telemetry::PathOrigin;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use specta::Type;
@@ -287,15 +286,9 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
     }
 
     pub(crate) async fn pick_cold_start_path_idx(&self, info: &CompiledExitInfo) -> usize {
-        if matches!(
-            info.paths.first().map(|p| p.origin),
-            Some(PathOrigin::ManualPrimary | PathOrigin::ManualBackup)
-        ) {
-            return 0;
-        }
+        let (candidate_ids, default_idx) = crate::state_sync::collect_cold_start_candidate_ids(info);
         let (slot, env_fp) = self.current_slot_env(&info.exit_fingerprint).await;
         let now = self.clock.now_unix_secs();
-        let candidate_ids: Vec<String> = info.paths.iter().map(|p| p.path_id.clone()).collect();
         let best_id = self
             .history
             .read()
@@ -303,7 +296,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .best_prior_path(&env_fp, slot, &candidate_ids, now);
         best_id
             .and_then(|id| info.paths.iter().position(|p| p.path_id == id))
-            .unwrap_or(0)
+            .unwrap_or(default_idx)
     }
 
     pub(crate) async fn sort_paths_by_prior(&self, paths: &mut [CompiledPath], exit_fingerprint: &str, now: u64) {

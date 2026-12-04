@@ -40,6 +40,10 @@ export const EN_CORE: CoreMessageMap = {
   sysProxyDesc: 'Capture browser and desktop HTTP/SOCKS traffic',
   tunTitle: 'TUN Virtual NIC',
   tunReadyDesc: 'TUN permission ready — captures non-proxy-aware processes',
+  tunSwitchingDesc:
+    'Service transition in progress — TUN unlocks once core restarts',
+  tunNeedSwitchDesc:
+    'Service is ready — switch core to Service mode in Settings first',
   tunNeedAdminDesc:
     'Running in normal sidecar mode; TUN requires admin or service mode',
   homeL3Title: 'Layer 3 Default — Fixed Chain Exits',
@@ -63,8 +67,9 @@ export const EN_CORE: CoreMessageMap = {
   exitStateDormant: 'Dormant (0 Probes)',
   exitStateColdStart: 'Cold Start',
   exitStateAutoSteady: 'Auto Steady',
-  exitStateManualDegraded: 'Custom Fallback',
+  exitStateManualDegraded: 'Priority Fallback',
   exitStateManualPrimary: 'Priority Route',
+  exitStateManualCustom: 'Custom Route',
   exitStatePaused: 'Paused (0 Probes)',
   exitStateRebuilding: 'Rebuilding',
   exitStateDegradedGuard: 'Guard Failsafe',
@@ -166,6 +171,17 @@ export const EN_CORE: CoreMessageMap = {
   deleteSubTip: 'Delete profile',
   trafficInfoFallback: 'Quota',
   expireAtPrefix: 'Expires: ',
+  autoUpdateLabel: 'Auto-Update',
+  autoUpdateInterval1h: 'Every 1h',
+  autoUpdateInterval3h: 'Every 3h',
+  autoUpdateInterval6h: 'Every 6h',
+  autoUpdateInterval12h: 'Every 12h',
+  autoUpdateInterval24h: 'Every 24h',
+  autoUpdateInterval72h: 'Every 3d',
+  autoUpdateCustomPrefix: 'Every ',
+  autoUpdateCustomSuffix: ' min',
+  nextUpdatePrefix: 'Next: ',
+  autoUpdateOff: 'Off',
 
   auditTitle: 'Connection Audit & Logs',
   auditSubtitle:
@@ -202,6 +218,8 @@ export const EN_CORE: CoreMessageMap = {
   settingsSysProxyLabel: 'System Proxy',
   settingsTunLabel: 'Virtual NIC (TUN)',
   settingsTunReady: 'Ready',
+  settingsTunSwitching: 'Switching…',
+  settingsTunNeedSwitch: 'Switch to Service mode',
   settingsTunNeedAdmin: 'Requires service/admin privileges',
   settingsTunNeedAdminHint:
     'Install & switch to System Service Mode or run as Administrator',
@@ -250,11 +268,12 @@ export const EN_CORE: CoreMessageMap = {
   settingsDnsDesc:
     'Disables Fake-IP and third-party DNS overrides for accurate IP auditing',
   settingsDnsCurrentStatus: 'Current state: ',
-  settingsDnsStatusHighlight: 'redir-host (No Fake-IP) + clean independent DoH',
+  settingsDnsStatusHighlight:
+    'redir-host (No Fake-IP) + overseas DoH / CN split + sniffer',
   settingsDnsBullet1:
     'All Mode 2A profiles strip upstream dns blocks to prevent cross-exit DNS leaks.',
   settingsDnsBullet2:
-    'Automatically configures proxy-server-nameserver and direct-nameserver so connection audits show real destination IPs.',
+    'Routes non-CN DNS through 1.1.1.1 / 8.8.8.8 DoH, splits geosite:cn,private to domestic DoH, and enables TLS/HTTP/QUIC sniffing.',
   settingsProbeTitle: 'Guard, Ranker Pruning & Daily Budget',
   settingsProbeDesc:
     'End-to-end throughput checks, 2-hop detour thresholds & daily traffic caps',

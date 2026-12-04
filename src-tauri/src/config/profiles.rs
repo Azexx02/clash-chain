@@ -650,6 +650,21 @@ pub(crate) async fn leave_default_global_exit() -> Result<()> {
 }
 
 async fn leave_default_global_exit_if(is_current: impl FnOnce() -> bool) -> Result<()> {
+    if let Some(target) = crate::core::chain_runtime::ChainRuntimeService::global()
+        .desired_global_target()
+        .await
+    {
+        if is_current() {
+            let snapshot = fetch_proxies_with_timeout().await?;
+            let current_global = snapshot.proxies.get("GLOBAL").and_then(|proxy| proxy.now.as_deref());
+            if current_global != Some(target.as_str()) {
+                select_node_with_timeout(&String::from("GLOBAL"), &String::from(target.as_str())).await?;
+                logging!(info, Type::Config, "synced GLOBAL to chain target {target}");
+            }
+        }
+        return Ok(());
+    }
+
     let profiles = Config::profiles().await.data_arc();
     let has_record = profiles
         .current

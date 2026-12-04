@@ -3,6 +3,7 @@ import { RefreshCw, Trash2 } from 'lucide-react'
 import type { PrfItem_Serialize } from '@/api/bindings'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ProfileScheduleBar } from '@/features/subscriptions/ProfileScheduleBar'
 import { formatBytes } from '@/lib/utils'
 import { useT } from '@/locales/messages'
 
@@ -10,6 +11,11 @@ interface ProfileItemCardProps {
   item: PrfItem_Serialize
   busyId: string | null
   onUpdate: (uid: string) => void
+  onSaveSchedule: (
+    uid: string,
+    allowAutoUpdate: boolean,
+    updateInterval: number | null,
+  ) => void
   onDelete: (uid: string) => void
 }
 
@@ -44,6 +50,7 @@ export function ProfileItemCard({
   item,
   busyId,
   onUpdate,
+  onSaveSchedule,
   onDelete,
 }: ProfileItemCardProps) {
   const t = useT()
@@ -140,6 +147,16 @@ export function ProfileItemCard({
             </div>
           )}
         </div>
+      )}
+
+      {isRemote && uid && (
+        <ProfileScheduleBar
+          uid={uid}
+          updated={item.updated}
+          option={item.option}
+          disabled={busyId !== null}
+          onSaveSchedule={onSaveSchedule}
+        />
       )}
     </div>
   )

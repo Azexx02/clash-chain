@@ -3,6 +3,14 @@ use crate::scan_types::ThroughputSample;
 use async_trait::async_trait;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PassivePathTraffic {
+    pub active_connections: u32,
+    pub total_download_bytes: u64,
+    pub total_upload_bytes: u64,
+    pub stalled_connections: u32,
+}
+
 #[async_trait]
 pub trait MihomoGateway: Send + Sync {
     async fn delay_proxy(&self, obj_name: &str, url: &str, timeout_ms: u32) -> Result<u32, ChainError>;
@@ -16,6 +24,14 @@ pub trait MihomoGateway: Send + Sync {
         duration_ms: u64,
         max_bytes: usize,
     ) -> Result<ThroughputSample, ChainError>;
+
+    async fn is_network_online(&self) -> bool {
+        true
+    }
+
+    async fn observe_path_traffic(&self, _path_obj: &str) -> Option<PassivePathTraffic> {
+        None
+    }
 }
 
 pub trait Clock: Send + Sync {

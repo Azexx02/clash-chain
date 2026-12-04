@@ -39,6 +39,7 @@ type LoadState =
 interface RoutingState {
   loadState: LoadState
   actionError: string | null
+  vergePatching: boolean
   routing: RoutingConfig | null
   activeExitIds: string[]
   alerts: CompileAlert[]
@@ -66,6 +67,8 @@ interface RoutingState {
 }
 
 export const useRoutingStore = create<RoutingState>((set, get) => {
+  let runtimeStateSeq = 0
+
   const applyChainSnapshot = (snapshot: ChainSnapshot) => {
     set({
       routing: snapshot.workspace.routing,
@@ -95,6 +98,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
   return {
     loadState: { status: 'loading' },
     actionError: null,
+    vergePatching: false,
     routing: null,
     activeExitIds: [],
     alerts: [],
@@ -112,6 +116,7 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
     clearActionError: () => set({ actionError: null }),
 
     hydrateAll: async () => {
+      const seq = ++runtimeStateSeq
       set({ loadState: { status: 'loading' }, actionError: null })
       try {
         const [snapshot, verge, profiles, runtimeState, clashInfo] =
@@ -123,7 +128,13 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
             fetchClashInfo(),
           ])
         applyChainSnapshot(snapshot)
-        set({ verge, profiles, runtimeState, clashInfo })
+        set((state) => ({
+          verge,
+          profiles,
+          clashInfo,
+          runtimeState:
+            seq === runtimeStateSeq ? runtimeState : state.runtimeState,
+        }))
         void useTelemetryStore.getState().hydrateNodeDelays()
       } catch (error) {
         set({
@@ -142,13 +153,19 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
     },
 
     refreshVerge: async () => {
+      const seq = ++runtimeStateSeq
       try {
         const [verge, runtimeState, clashInfo] = await Promise.all([
           fetchVergeConfig(),
           fetchRuntimeState(),
           fetchClashInfo(),
         ])
-        set({ verge, runtimeState, clashInfo })
+        set((state) => ({
+          verge,
+          clashInfo,
+          runtimeState:
+            seq === runtimeStateSeq ? runtimeState : state.runtimeState,
+        }))
       } catch (error) {
         set({ actionError: normalizeCommandError(error) })
       }
@@ -167,12 +184,19 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
     },
 
     refreshRuntimeState: async () => {
+      const seq = ++runtimeStateSeq
       const runtimeState = await fetchRuntimeState()
-      set({ runtimeState })
-      return runtimeState
+      if (seq === runtimeStateSeq) {
+        set({ runtimeState })
+        return runtimeState
+      }
+      return get().runtimeState ?? runtimeState
     },
 
-    setRuntimeState: (runtimeState) => set({ runtimeState }),
+    setRuntimeState: (runtimeState) => {
+      runtimeStateSeq += 1
+      set({ runtimeState })
+    },
 
     switchMode: async (mode) => {
       set({ actionError: null })
@@ -219,14 +243,23 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
     },
 
     patchVerge: async (patch) => {
-      set({ actionError: null })
+      if (get().vergePatching) {
+        return false
+      }
+      set({ actionError: null, vergePatching: true })
       try {
         await patchVergeConfig(patch)
         await get().refreshVerge()
         return true
       } catch (error) {
-        set({ actionError: normalizeCommandError(error) })
+        const message = normalizeCommandError(error)
+        await get()
+          .refreshVerge()
+          .catch(() => null)
+        set({ actionError: message })
         return false
+      } finally {
+        set({ vergePatching: false })
       }
     },
   }

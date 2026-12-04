@@ -21,6 +21,7 @@ pub struct CompiledExitInfo {
     pub relay_names: Vec<String>,
     pub relay_probes: Vec<(String, String)>,
     pub relay_proxy_map: HashMap<(String, String), String>,
+    pub subscription_proxy_map: HashMap<String, Vec<(String, String)>>,
     pub paused: bool,
     pub strict_manual_only: bool,
     pub healthy: bool,
@@ -183,6 +184,47 @@ fn compile_single_exit(
     }
     probe_members.extend(relay_names.iter().cloned());
 
+    let mut sub_ids: HashSet<String> = paths
+        .iter()
+        .flat_map(|p| p.hops.iter().map(|h| h.source_id.clone()))
+        .collect();
+    for src in exit
+        .relay_pool
+        .tier1_sources
+        .iter()
+        .chain(exit.relay_pool.tier2_sources.iter())
+    {
+        match src {
+            crate::model::RelaySourceItem::Node { node } => {
+                sub_ids.insert(node.source_id.clone());
+            }
+            crate::model::RelaySourceItem::Subscription { source_id, .. }
+            | crate::model::RelaySourceItem::Group { source_id, .. } => {
+                sub_ids.insert(source_id.clone());
+            }
+        }
+    }
+    let mut subscription_proxy_map = HashMap::new();
+    for source_id in sub_ids {
+        let Some(sub) = pool.subscription(&source_id) else {
+            continue;
+        };
+        let mut seen_fp = HashSet::new();
+        let entries: Vec<(String, String)> = sub
+            .nodes
+            .iter()
+            .filter(|n| {
+                !(n.source_id == exit_phys.source_id && n.fingerprint == exit_phys.fingerprint)
+                    && !crate::pool_slots::is_loopback_host(&n.entry_domain)
+                    && seen_fp.insert(n.fingerprint.clone())
+            })
+            .map(|n| (n.fingerprint.clone(), n.effective_proxy_name().to_owned()))
+            .collect();
+        if !entries.is_empty() {
+            subscription_proxy_map.insert(source_id, entries);
+        }
+    }
+
     let default_path_obj = path_objs.first().cloned().unwrap_or_else(|| "REJECT".to_owned());
     proxy_groups.push(hidden_select_group(&selector_group, &path_objs));
 
@@ -196,6 +238,7 @@ fn compile_single_exit(
         relay_names,
         relay_probes,
         relay_proxy_map,
+        subscription_proxy_map,
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: true,
@@ -213,6 +256,7 @@ fn empty_unhealthy_exit(exit: &ChainExitConfig, selector_group: String) -> Compi
         relay_names: Vec::new(),
         relay_probes: Vec::new(),
         relay_proxy_map: HashMap::new(),
+        subscription_proxy_map: HashMap::new(),
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: false,

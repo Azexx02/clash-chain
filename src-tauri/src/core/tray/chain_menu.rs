@@ -20,7 +20,10 @@ pub(super) fn build_chain_tray_menu(
     snapshot: Option<&ChainSnapshotView>,
     node_delays: &HashMap<String, u32>,
 ) -> Result<Menu<Wry>> {
-    let tun_mode_available = crate::core::runstate::RUN_STATE.state().tun_capable();
+    let run_state = crate::core::runstate::RUN_STATE.state();
+    let tun_mode_available = options.tun_mode_enabled
+        || (run_state.tun_capable()
+            && (run_state.is_admin || matches!(run_state.mode, crate::core::manager::RunningMode::Service)));
     let version = env!("CARGO_PKG_VERSION");
     let hotkeys = super::create_hotkeys(verge_settings.hotkeys.as_deref());
     clash_verge_i18n::sync_locale(verge_settings.language.as_deref());

@@ -1,6 +1,8 @@
 use crate::config::{Config, IVerge};
+use crate::core::{CoreManager, manager::RunningMode, runstate::RUN_STATE, tray::Tray};
 use anyhow::Result;
 use clash_verge_draft::SharedDraft;
+use clash_verge_logging::{Type, logging, logging_error};
 use serde_yaml_ng::Mapping;
 use tokio::sync::MutexGuard;
 
@@ -18,6 +20,26 @@ pub async fn patch_clash(patch: &Mapping) -> Result<()> {
 ///
 /// TUN patches do not always produce a Run State transition, so reconciliation is explicit.
 pub async fn patch_verge(patch: &IVerge, not_save_file: bool) -> Result<()> {
+    if let Some(enable_tun) = patch.enable_tun_mode {
+        let state = RUN_STATE.state();
+        logging!(
+            info,
+            Type::Core,
+            "patch_verge requested enable_tun_mode={enable_tun} (mode={:?}, service={:?}, tun_capable={})",
+            state.mode,
+            state.health,
+            state.tun_capable()
+        );
+        if enable_tun && !state.is_admin && state.service_usable() && !matches!(state.mode, RunningMode::Service) {
+            logging!(
+                info,
+                Type::Core,
+                "Service is ready while core is not in Service mode; restarting core into Service mode before enabling TUN"
+            );
+            Box::pin(CoreManager::global().restart_core()).await?;
+            logging_error!(Type::Tray, Box::pin(Tray::global().update_part()).await);
+        }
+    }
     apply_verge_patch(patch, not_save_file).await?;
     if patch.enable_tun_mode.is_some() {
         super::reconcile_tun_availability().await;

@@ -1,9 +1,11 @@
 use crate::dag::CompiledPath;
 use crate::gateway::{Clock, MihomoGateway};
 use crate::guard::ExitGuardEngine;
+use crate::history_filter::verify_baseline_ip_match;
 use crate::pool_slots::is_loopback_path;
-use crate::supervisor::{ExitGuardState, apply_active_path_meta, running_state};
-use crate::telemetry::{ExitRuntimeState, FreezeReason, PathOrigin};
+use crate::state_sync::{ProbeCandidate, collect_initial_probe_tiers, collect_phase_a_candidates};
+use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_manual_degraded, running_state};
+use crate::telemetry::{ExitRuntimeState, FreezeReason};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::{Mutex, Semaphore, watch};
@@ -11,7 +13,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 const INITIAL_PROBE_CONCURRENCY: usize = 16;
-const INITIAL_PROBE_TIMEOUT_MS: u32 = 2_000;
+const INITIAL_PROBE_TIMEOUT_MS: u32 = 3_500;
 const TWO_HOP_PENALTY_MS: u32 = 15;
 
 struct ExitProbeCtx<G, C> {
@@ -22,6 +24,7 @@ struct ExitProbeCtx<G, C> {
     sem: Arc<Semaphore>,
     change_tx: watch::Sender<u64>,
     target_url: String,
+    ip_echo_url: String,
     is_active: bool,
     cancel: CancellationToken,
 }
@@ -36,6 +39,7 @@ impl<G, C> Clone for ExitProbeCtx<G, C> {
             sem: Arc::clone(&self.sem),
             change_tx: self.change_tx.clone(),
             target_url: self.target_url.clone(),
+            ip_echo_url: self.ip_echo_url.clone(),
             is_active: self.is_active,
             cancel: self.cancel.clone(),
         }
@@ -78,6 +82,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                 sem: Arc::clone(&sem),
                 change_tx: self.change_tx.clone(),
                 target_url: target_url.clone(),
+                ip_echo_url: probe.ip_echo_url.clone(),
                 is_active,
                 cancel: cancel.clone(),
             };
@@ -103,7 +108,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
 }
 
 async fn probe_single_exit_initial<G: MihomoGateway + 'static, C: Clock + 'static>(ctx: ExitProbeCtx<G, C>) {
-    let info = {
+    let (info, verified_active_idx) = {
         let state = ctx.lock.lock().await;
         if !state.info.healthy
             || state.info.paused
@@ -117,12 +122,30 @@ async fn probe_single_exit_initial<G: MihomoGateway + 'static, C: Clock + 'stati
         {
             return;
         }
-        state.info.clone()
+        let verified = state.telemetry.last_rtt_ms.map(|_| state.active_path_idx);
+        (state.info.clone(), verified)
     };
 
-    for tier_indices in collect_priority_tiers(&info.paths, info.strict_manual_only) {
+    for tier_indices in collect_initial_probe_tiers(&info.paths, info.strict_manual_only) {
+        let mut best: Option<(usize, u32, u32)> = if let Some(cur_idx) = verified_active_idx
+            && tier_indices.contains(&cur_idx)
+            && let Some(cur_path) = info.paths.get(cur_idx)
+            && let Ok(cur_rtt) = ctx
+                .gateway
+                .delay_proxy(&cur_path.obj_name, &ctx.target_url, INITIAL_PROBE_TIMEOUT_MS)
+                .await
+        {
+            let cur_score = if cur_path.hops.len() >= 2 {
+                cur_rtt.saturating_add(TWO_HOP_PENALTY_MS)
+            } else {
+                cur_rtt
+            };
+            Some((cur_idx, cur_score, cur_rtt))
+        } else {
+            None
+        };
+
         let phase_a = collect_phase_a_candidates(&info.paths, &tier_indices);
-        let mut best: Option<(usize, u32, u32)> = None;
         let mut failed_first_hops = HashSet::new();
 
         if !phase_a.is_empty() {
@@ -141,39 +164,6 @@ async fn probe_single_exit_initial<G: MihomoGateway + 'static, C: Clock + 'stati
             return;
         }
     }
-}
-
-struct ProbeCandidate {
-    idx: usize,
-    obj_name: String,
-    hops_len: usize,
-    first_hop: Option<(String, String)>,
-}
-
-fn collect_phase_a_candidates(paths: &[CompiledPath], tier_indices: &[usize]) -> Vec<ProbeCandidate> {
-    let one_hop_indices: Vec<usize> = tier_indices
-        .iter()
-        .copied()
-        .filter(|&idx| paths.get(idx).is_some_and(|p| p.hops.len() <= 1))
-        .collect();
-    let has_non_loopback = one_hop_indices
-        .iter()
-        .any(|&idx| paths.get(idx).is_some_and(|p| !is_loopback_path(p)));
-    one_hop_indices
-        .into_iter()
-        .filter_map(|idx| {
-            let path = paths.get(idx)?;
-            if has_non_loopback && is_loopback_path(path) {
-                return None;
-            }
-            Some(ProbeCandidate {
-                idx,
-                obj_name: path.obj_name.clone(),
-                hops_len: path.hops.len(),
-                first_hop: path.hops.first().map(|h| (h.source_id.clone(), h.fingerprint.clone())),
-            })
-        })
-        .collect()
 }
 
 fn collect_phase_b_candidates(
@@ -278,26 +268,66 @@ async fn apply_progressive_winner<G: MihomoGateway + 'static, C: Clock + 'static
     winner_idx: usize,
     winner_rtt: u32,
 ) {
-    let now = ctx.clock.now_unix_secs();
-    let applied = {
-        let mut state = ctx.lock.lock().await;
+    let pre = {
+        let state = ctx.lock.lock().await;
         let Some(winner_path) = state.info.paths.get(winner_idx).cloned() else {
             return;
         };
-        let frozen = matches!(state.telemetry.state, ExitRuntimeState::Frozen { .. });
-        if frozen {
+        if matches!(state.telemetry.state, ExitRuntimeState::Frozen { .. }) {
+            return;
+        }
+        (winner_path, state.telemetry.baseline_exit_ip.clone())
+    };
+    let (winner_path, maybe_baseline) = pre;
+    let mut verified_observed_ip = None;
+    if let Some(baseline) = maybe_baseline {
+        match verify_baseline_ip_match(ctx.gateway.as_ref(), &winner_path.obj_name, &ctx.ip_echo_url, &baseline).await {
+            None => return,
+            Some(Ok(ip)) => verified_observed_ip = Some(ip),
+            Some(Err(observed)) => {
+                let mut state = ctx.lock.lock().await;
+                state.telemetry.observed_exit_ip = Some(observed.clone());
+                state.telemetry.state = ExitRuntimeState::Frozen {
+                    reason: FreezeReason::IpDrift {
+                        baseline_ip: baseline,
+                        observed_ip: observed,
+                    },
+                };
+                state.telemetry.message = Some("Detected exit IP drift during initial probe; frozen".to_owned());
+                drop(state);
+                let _ = ctx.change_tx.send(ctx.change_tx.borrow().wrapping_add(1));
+                return;
+            }
+        }
+    }
+
+    let now = ctx.clock.now_unix_secs();
+    let applied = {
+        let mut state = ctx.lock.lock().await;
+        let Some(current_slot_path) = state.info.paths.get(winner_idx).cloned() else {
+            return;
+        };
+        if current_slot_path.path_id != winner_path.path_id
+            || matches!(state.telemetry.state, ExitRuntimeState::Frozen { .. })
+        {
             None
         } else {
             state.active_path_idx = winner_idx;
-            apply_active_path_meta(&mut state.telemetry, &winner_path);
+            apply_active_path_meta(&mut state.telemetry, &current_slot_path);
             state.telemetry.last_rtt_ms = Some(winner_rtt);
             state.telemetry.last_check_ts = Some(now);
+            if let Some(ip) = verified_observed_ip {
+                state.telemetry.observed_exit_ip = Some(ip);
+            }
             state.telemetry.state = if ctx.is_active {
-                running_state(&winner_path, winner_idx > 0)
+                running_state(
+                    &current_slot_path,
+                    is_manual_degraded(&state.info.paths, &current_slot_path),
+                )
             } else {
                 ExitRuntimeState::Dormant
             };
-            Some((state.info.selector_group.clone(), winner_path.obj_name))
+            Some((state.info.selector_group.clone(), current_slot_path.obj_name))
         }
     };
 
@@ -306,29 +336,4 @@ async fn apply_progressive_winner<G: MihomoGateway + 'static, C: Clock + 'static
         let next = ctx.change_tx.borrow().wrapping_add(1);
         let _ = ctx.change_tx.send(next);
     }
-}
-
-fn collect_priority_tiers(paths: &[CompiledPath], strict_manual_only: bool) -> Vec<Vec<usize>> {
-    let mut tier0 = Vec::new();
-    let mut tier1 = Vec::new();
-    let mut tier2 = Vec::new();
-    for (idx, path) in paths.iter().enumerate() {
-        match path.origin {
-            PathOrigin::ManualPrimary => tier0.push(idx),
-            PathOrigin::ManualBackup => tier1.push(idx),
-            PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct => tier2.push(idx),
-        }
-    }
-    let has_manual = !tier0.is_empty() || !tier1.is_empty();
-    let mut tiers = Vec::new();
-    if !tier0.is_empty() {
-        tiers.push(tier0);
-    }
-    if !tier1.is_empty() {
-        tiers.push(tier1);
-    }
-    if !(strict_manual_only && has_manual) && !tier2.is_empty() {
-        tiers.push(tier2);
-    }
-    tiers
 }

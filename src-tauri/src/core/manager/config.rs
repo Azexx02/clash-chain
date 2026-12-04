@@ -419,6 +419,7 @@ impl CoreManager {
             ConfigApplication::ReloadFrom(staged) => match self.reload_config(&staged).await {
                 Ok(()) => {
                     tracing::Span::current().record("outcome", "staged");
+                    logging!(info, Type::Core, "Reloaded service core from staged runtime");
                     crate::core::service::request_runtime_provider_sync(timing::RUNTIME_PROVIDER_SYNC_DELAY);
                     return Ok(());
                 }
@@ -433,6 +434,7 @@ impl CoreManager {
 
         self.replace_service_core_with_config(path).await?;
         tracing::Span::current().record("outcome", "replaced");
+        logging!(info, Type::Core, "Replaced service core with updated configuration");
         Ok(())
     }
 

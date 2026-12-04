@@ -1,12 +1,13 @@
 import { CheckCircle2, Lock, Pause, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 
-import type { ChainExit, ExitRuntimeState } from '@/api/chain'
+import type { ChainExit } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { stateBadge } from '@/features/home/exitBadge'
 import { cn, formatBytes, formatTimeSlotLabel } from '@/lib/utils'
-import { type MessageMap, useT } from '@/locales/messages'
+import { useT } from '@/locales/messages'
 import { useLocaleStore } from '@/stores/localeStore'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
@@ -16,38 +17,6 @@ interface ExitStatusCardProps {
   exit: ChainExit
   selected: boolean
   onSelect: () => void
-}
-
-function stateBadge(
-  state: ExitRuntimeState | undefined,
-  t: MessageMap,
-): {
-  label: string
-  variant: 'success' | 'warning' | 'destructive' | 'secondary' | 'default'
-} {
-  if (!state) {
-    return { label: t.exitStatePending, variant: 'secondary' }
-  }
-  switch (state.kind) {
-    case 'dormant':
-      return { label: t.exitStateDormant, variant: 'secondary' }
-    case 'coldStart':
-      return { label: t.exitStateColdStart, variant: 'default' }
-    case 'autoSteady':
-      return { label: t.exitStateAutoSteady, variant: 'success' }
-    case 'manualRunning':
-      return state.degraded
-        ? { label: t.exitStateManualDegraded, variant: 'warning' }
-        : { label: t.exitStateManualPrimary, variant: 'success' }
-    case 'paused':
-      return { label: t.exitStatePaused, variant: 'secondary' }
-    case 'rebuilding':
-      return { label: t.exitStateRebuilding, variant: 'default' }
-    case 'degradedGuard':
-      return { label: t.exitStateDegradedGuard, variant: 'warning' }
-    case 'frozen':
-      return { label: t.exitStateFrozen, variant: 'destructive' }
-  }
 }
 
 export function ExitStatusCard({
@@ -65,7 +34,7 @@ export function ExitStatusCard({
   const [checking, setChecking] = useState(false)
   const [verifyError, setVerifyError] = useState<string | null>(null)
 
-  const badge = stateBadge(telemetry?.state, t)
+  const badge = stateBadge(telemetry?.state, telemetry?.activeOrigin, t)
   const slotLabel = formatTimeSlotLabel(telemetry?.activeTimeSlot, locale)
   const hopsText =
     telemetry && telemetry.activeHops.length > 0

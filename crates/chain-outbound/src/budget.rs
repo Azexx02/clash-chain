@@ -2,6 +2,7 @@ use crate::dag::CompiledPath;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::guard::{Clock, ExitGuardEngine, MihomoGateway};
 use crate::history::TimeSlot;
+use crate::history_filter::{MeasuredOutcome, detect_bulk_timeout_sources, should_discard_round_offline};
 use crate::model::ProbeSettings;
 use crate::scan_types::BudgetStatusView;
 use crate::supervisor::ExitGuardState;
@@ -52,7 +53,7 @@ impl PathHistory {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct ExitRankerState {
     pub histories: HashMap<String, PathHistory>,
     pub pinned_challenger: Option<String>,
@@ -63,29 +64,6 @@ pub(crate) struct ExitRankerState {
     pub cooldown_until_ts: u64,
     pub last_time_slot: Option<TimeSlot>,
     pub bottleneck_detected: bool,
-}
-
-pub(crate) fn qualifies_challenger(
-    active: &CompiledPath,
-    cand: &CompiledPath,
-    active_sr: u64,
-    active_tp: u32,
-    cand_sr: u64,
-    cand_tp: u32,
-) -> bool {
-    if cand_sr < 95 || cand_tp == 0 {
-        return false;
-    }
-    let reliability_win = active_sr < 85 && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 70;
-    let throughput_win = active_sr >= 85 && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 130;
-    let tier1_failback = active.origin == PathOrigin::Auto2Hop
-        && cand.origin == PathOrigin::Auto1Hop
-        && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 85;
-    let custom_restore = matches!(
-        active.origin,
-        PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct
-    ) && cand.origin == PathOrigin::ManualBackup;
-    reliability_win || throughput_win || tier1_failback || custom_restore
 }
 
 #[derive(Debug, Default)]
@@ -226,6 +204,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         let max_bytes = usize::try_from(probe.max_download_kb)
             .unwrap_or(1024)
             .saturating_mul(1024);
+        let mut outcomes = Vec::with_capacity(shortlist.len());
         for path in shortlist {
             let can_spend = self.budget.lock().await.can_spend(
                 exit_id,
@@ -236,7 +215,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             if !can_spend {
                 break;
             }
-            let (ok, tp_kbps, ttfb_ms, obs_ip) = match self
+            match self
                 .gateway
                 .measure_throughput(
                     &path.obj_name,
@@ -251,39 +230,59 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                         .lock()
                         .await
                         .record_spend(exit_id, now, sample.bytes_transferred);
-                    state
-                        .ranker
-                        .histories
-                        .entry(path.path_id.clone())
-                        .or_default()
-                        .record(true, sample.throughput_kbps);
                     if path.path_id == active.path_id {
                         state.telemetry.last_throughput_kbps = Some(sample.throughput_kbps);
                     }
-                    (
-                        true,
-                        sample.throughput_kbps,
-                        sample.ttfb_ms,
-                        state.telemetry.observed_exit_ip.clone(),
-                    )
+                    outcomes.push(MeasuredOutcome {
+                        path: path.clone(),
+                        ok: true,
+                        throughput_kbps: sample.throughput_kbps,
+                        ttfb_ms: sample.ttfb_ms,
+                        observed_ip: state.telemetry.observed_exit_ip.clone(),
+                    });
                 }
-                Err(_) => {
-                    state
-                        .ranker
-                        .histories
-                        .entry(path.path_id.clone())
-                        .or_default()
-                        .record(false, 0);
-                    (false, 0, 0, None)
-                }
-            };
+                Err(_) => outcomes.push(MeasuredOutcome {
+                    path: path.clone(),
+                    ok: false,
+                    throughput_kbps: 0,
+                    ttfb_ms: 0,
+                    observed_ip: None,
+                }),
+            }
+        }
+
+        if outcomes.is_empty() {
+            return;
+        }
+        if should_discard_round_offline(self.gateway.as_ref(), &outcomes, probe).await {
+            state.telemetry.message = Some("Local network offline; skipped stability history recording".to_owned());
+            return;
+        }
+
+        let bulk_failed_sources = detect_bulk_timeout_sources(Arc::clone(&self.gateway), state, &outcomes, probe).await;
+        for outcome in outcomes {
+            let masked_by_bulk = !outcome.ok
+                && outcome
+                    .path
+                    .hops
+                    .iter()
+                    .any(|hop| bulk_failed_sources.contains(&hop.source_id));
+            if masked_by_bulk {
+                continue;
+            }
+            state
+                .ranker
+                .histories
+                .entry(outcome.path.path_id.clone())
+                .or_default()
+                .record(outcome.ok, outcome.throughput_kbps);
             self.record_l3_sample(
                 &state.info.exit_fingerprint,
-                &path.path_id,
-                ok,
-                tp_kbps,
-                ttfb_ms,
-                obs_ip.as_deref(),
+                &outcome.path.path_id,
+                outcome.ok,
+                outcome.throughput_kbps,
+                outcome.ttfb_ms,
+                outcome.observed_ip.as_deref(),
                 now,
             )
             .await;

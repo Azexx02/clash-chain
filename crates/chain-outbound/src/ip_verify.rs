@@ -1,7 +1,7 @@
 use crate::error::ChainError;
 use crate::gateway::{Clock, MihomoGateway};
 use crate::guard::ExitGuardEngine;
-use crate::supervisor::{apply_active_path_meta, running_state};
+use crate::supervisor::{apply_active_path_meta, is_manual_degraded, running_state};
 use crate::telemetry::{ExitIpCheckResult, ExitRuntimeState, FreezeReason};
 
 const IP_VERIFY_CACHE_TTL_SECS: u64 = 180;
@@ -128,6 +128,17 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         };
 
         let probe = self.probe.read().await.clone();
+        let target_url = probe
+            .targets
+            .first()
+            .map_or("https://cp.cloudflare.com/generate_204", String::as_str);
+        let Ok(rtt) = self.gateway.delay_proxy(path_obj, target_url, 5_000).await else {
+            return Err(ChainError::MihomoGateway {
+                operation: "pre_switch_probe".to_owned(),
+                detail: format!("目标路径 '{path_obj}' 实时探测不可达，已保持当前路线"),
+            });
+        };
+
         if let Some(baseline) = state.telemetry.baseline_exit_ip.clone() {
             let observed = if let Some(ip) = cached_ip {
                 ip
@@ -156,8 +167,9 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .await?;
         state.active_path_idx = idx;
         state.telemetry.consecutive_failures = 0;
+        state.telemetry.last_rtt_ms = Some(rtt);
         apply_active_path_meta(&mut state.telemetry, &path);
-        state.telemetry.state = running_state(&path, idx > 0);
+        state.telemetry.state = running_state(&path, is_manual_degraded(&state.info.paths, &path));
         state.telemetry.message = Some("Applied scanned path selection".to_owned());
         drop(state);
         self.bump_revision();

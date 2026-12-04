@@ -343,6 +343,25 @@ pub async fn update_profile(uid: &str, option: Option<&PrfOption>, is_mannual_tr
         }
         None => false,
     };
+    if profile_persisted {
+        announce(Refresh::Profiles);
+        if let Err(err) = crate::core::chain_runtime::ChainRuntimeService::global()
+            .sync_after_profiles_change()
+            .await
+        {
+            let message = mask_err(&err.to_string());
+            let message = format!("订阅已保存，但未能确认已应用到内核: {message}");
+            logging!(error, Type::Config, "[订阅更新] 同步链式资产失败: {}", message);
+            handle::Handle::notice(NoticeStatus::UpdateFailed, message.as_str());
+            if is_mannual_trigger {
+                bail!(message);
+            }
+        } else {
+            announce(Refresh::Clash);
+        }
+        return Ok(());
+    }
+
     let profiles = Config::profiles().await;
     let is_current = profiles.latest_arc().current.as_deref() == Some(uid);
     let should_refresh = is_current || (!profile_persisted && is_mannual_trigger);

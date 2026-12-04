@@ -36,6 +36,8 @@ pub(crate) struct ExitGuardState {
     pub path_breakers: HashMap<String, PathBreaker>,
     pub entry_breakers: HashMap<String, u64>,
     pub ranker: ExitRankerState,
+    pub prev_passive: Option<(String, u64, u64)>,
+    pub last_active_rtt_ts: Option<u64>,
 }
 
 impl ExitGuardState {
@@ -65,6 +67,8 @@ impl ExitGuardState {
             path_breakers: HashMap::new(),
             entry_breakers: HashMap::new(),
             ranker: ExitRankerState::default(),
+            prev_passive: None,
+            last_active_rtt_ts: None,
         }
     }
 
@@ -112,27 +116,46 @@ impl GuardSupervisor {
         self.stop().await;
         *self.cancel.lock().await = Some(token.clone());
 
-        let delay_secs = interval_secs.max(5);
+        let rank_interval = Duration::from_secs(interval_secs.max(5));
+        let liveness_interval = Duration::from_secs((interval_secs / 3).clamp(5, 15));
+        let fast_confirm_delay = Duration::from_secs(2).min(liveness_interval);
         let coordinator_engine = Arc::clone(&engine);
         let coordinator_token = token.child_token();
         tokio::spawn(async move {
+            let mut last_rank = tokio::time::Instant::now();
             let mut last_reopt = tokio::time::Instant::now();
+            let mut next_sleep = Duration::from_secs(2).min(liveness_interval);
             loop {
                 tokio::select! {
                     () = coordinator_token.cancelled() => return,
-                    () = tokio::time::sleep(Duration::from_secs(delay_secs)) => {
+                    () = tokio::time::sleep(next_sleep) => {
                         let active_now = coordinator_engine.refresh_dynamic_active_set().await;
+                        let do_rank = last_rank.elapsed() >= rank_interval;
+                        if do_rank {
+                            last_rank = tokio::time::Instant::now();
+                        }
                         let do_reopt = last_reopt.elapsed() >= PERIODIC_REOPT_INTERVAL;
                         if do_reopt {
                             last_reopt = tokio::time::Instant::now();
                         }
+                        let mut any_pending_failure = false;
                         for exit_id in active_now {
                             let _ = coordinator_engine.tick_exit(&exit_id).await;
-                            let _ = coordinator_engine.rank_tick_exit(&exit_id).await;
+                            if coordinator_engine.has_pending_failure(&exit_id).await {
+                                any_pending_failure = true;
+                            }
+                            if do_rank {
+                                let _ = coordinator_engine.rank_tick_exit(&exit_id).await;
+                            }
                             if do_reopt {
                                 let _ = coordinator_engine.reoptimize_exit_rtt(&exit_id, &coordinator_token).await;
                             }
                         }
+                        next_sleep = if any_pending_failure {
+                            fast_confirm_delay
+                        } else {
+                            liveness_interval
+                        };
                     }
                 }
             }
@@ -200,6 +223,10 @@ pub(crate) fn apply_active_path_meta(telemetry: &mut ExitTelemetry, path: &Compi
     telemetry.active_hops = path.hops.iter().map(|h| h.display_name.clone()).collect();
 }
 
+pub(crate) fn is_manual_degraded(paths: &[CompiledPath], active: &CompiledPath) -> bool {
+    active.origin != PathOrigin::ManualPrimary && paths.iter().any(|p| p.origin == PathOrigin::ManualPrimary)
+}
+
 pub(crate) fn running_state(path: &CompiledPath, degraded: bool) -> ExitRuntimeState {
     match path.origin {
         PathOrigin::ManualPrimary | PathOrigin::ManualBackup => ExitRuntimeState::ManualRunning {
@@ -245,30 +272,24 @@ pub(crate) async fn try_recover_manual_primary<G: MihomoGateway>(
     target_url: &str,
     now: u64,
 ) -> Result<(), ChainError> {
-    if state.active_path_idx == 0 {
-        return Ok(());
-    }
-    let Some(primary) = state.info.paths.first().cloned() else {
-        return Ok(());
-    };
-    if primary.origin != PathOrigin::ManualPrimary {
-        return Ok(());
-    }
     let cooldown_until = state
         .last_failover_ts
         .unwrap_or(0)
         .saturating_add(FAILBACK_COOLDOWN_SECS);
-    if now < cooldown_until || is_path_broken(state, &primary, now) {
+    if now < cooldown_until {
         return Ok(());
     }
+    let Some((target_idx, target_path, is_primary)) = crate::state_sync::select_failback_target(state, now) else {
+        return Ok(());
+    };
 
     if gateway
-        .delay_proxy(&primary.obj_name, target_url, PROBE_TIMEOUT_MS)
+        .delay_proxy(&target_path.obj_name, target_url, PROBE_TIMEOUT_MS)
         .await
         .is_err()
     {
         state.primary_recovery_streak = 0;
-        trip_breakers(state, &primary, now);
+        trip_breakers(state, &target_path, now);
         return Ok(());
     }
 
@@ -278,7 +299,7 @@ pub(crate) async fn try_recover_manual_primary<G: MihomoGateway>(
     }
 
     if let Some(baseline) = &state.telemetry.baseline_exit_ip {
-        let Ok(observed) = gateway.fetch_exit_ip(&primary.obj_name, &probe.ip_echo_url).await else {
+        let Ok(observed) = gateway.fetch_exit_ip(&target_path.obj_name, &probe.ip_echo_url).await else {
             state.primary_recovery_streak = 0;
             return Ok(());
         };
@@ -297,15 +318,17 @@ pub(crate) async fn try_recover_manual_primary<G: MihomoGateway>(
     }
 
     gateway
-        .select_group_proxy(&state.info.selector_group, &primary.obj_name)
+        .select_group_proxy(&state.info.selector_group, &target_path.obj_name)
         .await?;
-    state.active_path_idx = 0;
+    state.active_path_idx = target_idx;
     state.primary_recovery_streak = 0;
-    apply_active_path_meta(&mut state.telemetry, &primary);
-    state.telemetry.state = ExitRuntimeState::ManualRunning {
-        active_path_obj: primary.obj_name,
-        degraded: false,
-    };
-    state.telemetry.message = Some("Manual primary path recovered (3 consecutive checks); switched back".to_owned());
+    let degraded = is_manual_degraded(&state.info.paths, &target_path);
+    apply_active_path_meta(&mut state.telemetry, &target_path);
+    state.telemetry.state = running_state(&target_path, degraded);
+    state.telemetry.message = Some(if is_primary {
+        "Manual primary path recovered (3 consecutive checks); switched back".to_owned()
+    } else {
+        "Manual custom route recovered (3 consecutive checks); switched back".to_owned()
+    });
     Ok(())
 }
