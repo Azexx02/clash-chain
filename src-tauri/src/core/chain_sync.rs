@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use tauri_plugin_dialog::DialogExt as _;
 
 const CHAIN_HISTORY_FILE: &str = "chain_history.json";
 
@@ -45,14 +46,17 @@ impl ChainRuntimeService {
     }
 
     pub async fn import_local_profile_file(&self) -> Result<bool> {
-        let picked = tokio::task::spawn_blocking(|| {
-            rfd::FileDialog::new()
-                .set_title("导入本地 Clash 配置文件")
-                .add_filter("Clash YAML", &["yaml", "yml"])
-                .pick_file()
-        })
-        .await
-        .context("local file picker task failed")?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        Handle::app_handle()
+            .dialog()
+            .file()
+            .set_title("导入本地 Clash 配置文件")
+            .add_filter("Clash YAML", &["yaml", "yml"])
+            .pick_file(move |picked| {
+                let _ = tx.send(picked.and_then(|fp| fp.into_path().ok()));
+            });
+
+        let picked = rx.await.context("local file picker task failed")?;
 
         let Some(path) = picked else {
             return Ok(false);
