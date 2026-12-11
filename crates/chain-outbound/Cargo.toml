@@ -10,9 +10,9 @@ hex = "0.4.3"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }
-sha2 = "0.11.2"
-specta = { version = "=2.0.0-rc.26", features = ["derive", "serde_json"] }
-thiserror = "2.0.20"
+sha2 = { workspace = true }
+specta = { workspace = true, features = ["derive", "serde_json"] }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 tokio-util = "0.7.20"
 

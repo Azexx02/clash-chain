@@ -200,43 +200,45 @@ fn compile_anchored_case(
     let tail_pool = resolve_pool_side(exit, pool, workspace_excluded, true);
     let head_pool = resolve_pool_side(exit, pool, workspace_excluded, false);
 
-    if !entry_edges.is_empty() {
-        for e in entry_edges {
-            let heads = resolve_endpoint_nodes(&e.to, exit, pool, workspace_excluded);
-            let mut outgoing: Vec<_> = mid_edges.iter().filter(|m| m.from == e.to).collect();
-            outgoing.sort_by_key(|m| matches!(m.priority, ManualEdgePriority::Backup));
-            if !outgoing.is_empty() {
-                for m in outgoing {
-                    let tails = resolve_endpoint_nodes(&m.to, exit, pool, workspace_excluded);
-                    emit_paired_manual(
-                        exit,
-                        pool,
-                        &heads,
-                        &tails,
-                        combine_origin(e.priority, m.priority),
-                        limit,
-                        seen,
-                        out,
-                    );
-                }
-            } else if !exit_edges.is_empty() {
-                for xe in exit_edges {
-                    let origin = combine_origin(e.priority, xe.priority);
-                    if xe.from == e.to {
-                        emit_single_manual(exit, &heads, origin, seen, out);
-                    } else {
-                        let tails = resolve_endpoint_nodes(&xe.from, exit, pool, workspace_excluded);
-                        emit_paired_manual(exit, pool, &heads, &tails, origin, limit, seen, out);
-                    }
-                }
-            } else {
-                let origin = origin_for(e.priority);
+    for e in entry_edges {
+        let heads = resolve_endpoint_nodes(&e.to, exit, pool, workspace_excluded);
+        let mut outgoing: Vec<_> = mid_edges.iter().filter(|m| m.from == e.to).collect();
+        outgoing.sort_by_key(|m| matches!(m.priority, ManualEdgePriority::Backup));
+        if !outgoing.is_empty() {
+            for m in outgoing {
+                let tails = resolve_endpoint_nodes(&m.to, exit, pool, workspace_excluded);
+                emit_paired_manual(
+                    exit,
+                    pool,
+                    &heads,
+                    &tails,
+                    combine_origin(e.priority, m.priority),
+                    limit,
+                    seen,
+                    out,
+                );
+            }
+            continue;
+        }
+        if exit_edges.is_empty() {
+            let origin = origin_for(e.priority);
+            emit_single_manual(exit, &heads, origin, seen, out);
+            if exit.relay_pool.max_hops >= 2 {
+                emit_paired_manual(exit, pool, &heads, &tail_pool, origin, limit, seen, out);
+            }
+            continue;
+        }
+        for xe in exit_edges {
+            let origin = combine_origin(e.priority, xe.priority);
+            if xe.from == e.to {
                 emit_single_manual(exit, &heads, origin, seen, out);
-                if exit.relay_pool.max_hops >= 2 {
-                    emit_paired_manual(exit, pool, &heads, &tail_pool, origin, limit, seen, out);
-                }
+            } else {
+                let tails = resolve_endpoint_nodes(&xe.from, exit, pool, workspace_excluded);
+                emit_paired_manual(exit, pool, &heads, &tails, origin, limit, seen, out);
             }
         }
+    }
+    if !entry_edges.is_empty() {
         return;
     }
 

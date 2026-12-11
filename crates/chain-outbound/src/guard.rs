@@ -80,22 +80,26 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             }
         }
 
-        let now = self.clock.now_unix_secs();
-        let baselines = self.baselines.read().await.clone();
-        let mut next = HashMap::new();
+        let (now, baselines, mut next) = (
+            self.clock.now_unix_secs(),
+            self.baselines.read().await.clone(),
+            HashMap::new(),
+        );
         for (exit_id, info) in &compilation.compiled_exits {
             let is_active = compilation.active_exit_ids.contains(exit_id);
             let mut state = ExitGuardState::new(info.clone(), is_active, baselines.get(exit_id).cloned());
-            if is_active && info.healthy && !info.paused {
-                let restored = preserved
-                    .remove(exit_id)
-                    .is_some_and(|prev| apply_preserved_state(&mut state, prev, now));
-                if !restored {
-                    let idx = self.pick_cold_start_path_idx(info).await;
-                    if idx > 0 && idx < state.info.paths.len() {
-                        state.active_path_idx = idx;
-                        apply_active_path_meta(&mut state.telemetry, &state.info.paths[idx]);
-                    }
+            if !is_active || !info.healthy || info.paused {
+                next.insert(exit_id.clone(), Arc::new(Mutex::new(state)));
+                continue;
+            }
+            if !preserved
+                .remove(exit_id)
+                .is_some_and(|prev| apply_preserved_state(&mut state, prev, now))
+            {
+                let idx = self.pick_cold_start_path_idx(info).await;
+                if idx > 0 && idx < state.info.paths.len() {
+                    state.active_path_idx = idx;
+                    apply_active_path_meta(&mut state.telemetry, &state.info.paths[idx]);
                 }
             }
             next.insert(exit_id.clone(), Arc::new(Mutex::new(state)));
@@ -340,10 +344,6 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
 }
 
 fn active_target_url(probe: &ProbeSettings, idx: usize) -> String {
-    probe
-        .targets
-        .get(idx)
-        .or_else(|| probe.targets.first())
-        .cloned()
-        .unwrap_or_else(|| "https://cp.cloudflare.com/generate_204".to_owned())
+    let url = probe.targets.get(idx).or_else(|| probe.targets.first());
+    url.map_or_else(|| "https://cp.cloudflare.com/generate_204".to_owned(), Clone::clone)
 }

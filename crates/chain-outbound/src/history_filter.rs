@@ -109,37 +109,15 @@ pub(crate) async fn detect_bulk_timeout_sources<G: MihomoGateway + 'static>(
             .into_iter()
             .filter(|(fp, _)| !node_results.contains_key(fp))
             .collect();
-        if !untested.is_empty() {
-            let sem = Arc::new(Semaphore::new(BULK_TIMEOUT_CONCURRENCY));
-            let mut set = JoinSet::new();
-            for (fp, proxy_name) in untested {
-                let gw = Arc::clone(&gateway);
-                let permit_sem = Arc::clone(&sem);
-                let url = target_url.clone();
-                set.spawn(async move {
-                    let Ok(_permit) = permit_sem.acquire_owned().await else {
-                        return (fp, false);
-                    };
-                    let ok = gw
-                        .delay_proxy(&proxy_name, &url, OFFLINE_DIRECT_TIMEOUT_MS)
-                        .await
-                        .is_ok();
-                    (fp, ok)
-                });
-            }
-            while let Some(res) = set.join_next().await {
-                if let Ok((fp, ok)) = res {
-                    node_results.insert(fp, ok);
-                    if ok {
-                        succeeded += 1;
-                        if succeeded >= healthy_stop_threshold {
-                            set.abort_all();
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        probe_untested_relays(
+            &gateway,
+            &target_url,
+            untested,
+            &mut node_results,
+            &mut succeeded,
+            healthy_stop_threshold,
+        )
+        .await;
 
         let evaluated_total = total_nodes.max(node_results.len());
         let failed = node_results.values().filter(|&&ok| !ok).count();
@@ -149,6 +127,49 @@ pub(crate) async fn detect_bulk_timeout_sources<G: MihomoGateway + 'static>(
     }
 
     bulk_failed
+}
+
+async fn probe_untested_relays<G: MihomoGateway + 'static>(
+    gateway: &Arc<G>,
+    target_url: &str,
+    untested: Vec<(String, String)>,
+    node_results: &mut HashMap<String, bool>,
+    succeeded: &mut usize,
+    healthy_stop_threshold: usize,
+) {
+    if untested.is_empty() {
+        return;
+    }
+    let sem = Arc::new(Semaphore::new(BULK_TIMEOUT_CONCURRENCY));
+    let mut set = JoinSet::new();
+    for (fp, proxy_name) in untested {
+        let gw = Arc::clone(gateway);
+        let permit_sem = Arc::clone(&sem);
+        let url = target_url.to_owned();
+        set.spawn(async move {
+            let Ok(_permit) = permit_sem.acquire_owned().await else {
+                return (fp, false);
+            };
+            let ok = gw
+                .delay_proxy(&proxy_name, &url, OFFLINE_DIRECT_TIMEOUT_MS)
+                .await
+                .is_ok();
+            (fp, ok)
+        });
+    }
+    while let Some(res) = set.join_next().await {
+        let Ok((fp, ok)) = res else {
+            continue;
+        };
+        node_results.insert(fp, ok);
+        if ok {
+            *succeeded += 1;
+            if *succeeded >= healthy_stop_threshold {
+                set.abort_all();
+                break;
+            }
+        }
+    }
 }
 
 pub(crate) async fn verify_baseline_ip_match<G: MihomoGateway>(

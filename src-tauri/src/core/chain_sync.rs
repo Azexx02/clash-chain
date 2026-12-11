@@ -1,4 +1,7 @@
-use crate::config::{PrfItem, profiles_append_item_with_filedata_safe, profiles_save_file_safe};
+use crate::config::{
+    PrfItem,
+    profiles::{create_profile, save_committed_profiles},
+};
 use crate::core::chain_gateway::persist_workspace;
 use crate::core::chain_runtime::ChainRuntimeService;
 use crate::core::manager::RunningMode;
@@ -85,8 +88,8 @@ impl ChainRuntimeService {
             name: Some(name.into()),
             ..PrfItem::default()
         };
-        profiles_append_item_with_filedata_safe(&item, Some(trimmed_raw.into())).await?;
-        profiles_save_file_safe().await?;
+        create_profile(&item, Some(trimmed_raw.into())).await?;
+        save_committed_profiles().await?;
         logging_error!(Type::Timer, Timer::global().refresh().await);
         announce(Refresh::Profiles);
         self.sync_after_profiles_change().await?;

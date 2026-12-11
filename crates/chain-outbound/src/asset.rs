@@ -77,36 +77,43 @@ pub struct SubscriptionSummary {
     pub warnings: Vec<String>,
 }
 
+fn disambiguate_fingerprint(seen_fps: &mut HashSet<String>, fingerprint: &mut String, raw_name: &str) {
+    if seen_fps.insert(fingerprint.clone()) {
+        return;
+    }
+    let digest = Sha256::digest(format!("{fingerprint}:{raw_name}").as_bytes());
+    let mut disambiguated = hex::encode(&digest[..16]);
+    while !seen_fps.insert(disambiguated.clone()) {
+        let next = Sha256::digest(disambiguated.as_bytes());
+        disambiguated = hex::encode(&next[..16]);
+    }
+    *fingerprint = disambiguated;
+}
+
 impl SubscriptionAsset {
     /// Parses a read-only subscription YAML mapping into normalized physical nodes and group capsules.
     pub fn from_mapping(source_id: String, label: String, mapping: &Mapping) -> Self {
         let (mut nodes, mut warnings) = (Vec::new(), Vec::new());
         let (mut seen_names, mut seen_fps, mut name_to_fp) = (HashSet::new(), HashSet::new(), HashMap::new());
-        if let Some(proxies) = mapping.get("proxies").and_then(Value::as_sequence) {
-            for item in proxies {
-                let Some(proxy_map) = item.as_mapping() else {
-                    warnings.push(format!("source '{label}': skipped non-mapping proxy entry"));
-                    continue;
-                };
-                match parse_physical_node(&source_id, proxy_map) {
-                    Ok(node) if !seen_names.insert(node.raw_name.clone()) => {
-                        warnings.push(format!("source '{label}': skipped duplicate proxy '{}'", node.raw_name));
-                    }
-                    Ok(mut node) => {
-                        if !seen_fps.insert(node.fingerprint.clone()) {
-                            let digest = Sha256::digest(format!("{}:{}", node.fingerprint, node.raw_name).as_bytes());
-                            let mut disambiguated = hex::encode(&digest[..16]);
-                            while !seen_fps.insert(disambiguated.clone()) {
-                                let next = Sha256::digest(disambiguated.as_bytes());
-                                disambiguated = hex::encode(&next[..16]);
-                            }
-                            node.fingerprint = disambiguated;
-                        }
-                        name_to_fp.insert(node.raw_name.clone(), node.fingerprint.clone());
-                        nodes.push(node);
-                    }
-                    Err(err) => warnings.push(err.to_string()),
+        let proxies = mapping
+            .get("proxies")
+            .and_then(Value::as_sequence)
+            .map_or_default(Vec::as_slice);
+        for item in proxies {
+            let Some(proxy_map) = item.as_mapping() else {
+                warnings.push(format!("source '{label}': skipped non-mapping proxy entry"));
+                continue;
+            };
+            match parse_physical_node(&source_id, proxy_map) {
+                Ok(node) if !seen_names.insert(node.raw_name.clone()) => {
+                    warnings.push(format!("source '{label}': skipped duplicate proxy '{}'", node.raw_name));
                 }
+                Ok(mut node) => {
+                    disambiguate_fingerprint(&mut seen_fps, &mut node.fingerprint, &node.raw_name);
+                    name_to_fp.insert(node.raw_name.clone(), node.fingerprint.clone());
+                    nodes.push(node);
+                }
+                Err(err) => warnings.push(err.to_string()),
             }
         }
 
