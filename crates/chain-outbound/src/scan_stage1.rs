@@ -15,17 +15,29 @@ pub(crate) async fn run_stage0_precheck<G: MihomoGateway>(
     cancel: &CancellationToken,
     on_progress: &(impl Fn(ScanProgress) + Send + Sync),
 ) -> (HashSet<(String, String)>, bool) {
+    let mut counts: HashMap<(String, String), usize> = HashMap::new();
+    for path in &info.paths {
+        if let Some(first) = path.hops.first() {
+            let key = (first.source_id.clone(), first.fingerprint.clone());
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+
     let mut seen = HashSet::new();
     let mut relays: Vec<((String, String), String, String)> = Vec::new();
     for path in &info.paths {
         if let Some(first) = path.hops.first() {
             let key = (first.source_id.clone(), first.fingerprint.clone());
-            if let Some(proxy_name) = info.relay_proxy_map.get(&key)
+            if counts.get(&key).copied().unwrap_or(0) >= 2
+                && let Some(proxy_name) = info.relay_proxy_map.get(&key)
                 && seen.insert(key.clone())
             {
                 relays.push((key, proxy_name.clone(), first.display_name.clone()));
             }
         }
+    }
+    if relays.is_empty() {
+        return (HashSet::new(), false);
     }
 
     let total = u32::try_from(relays.len()).unwrap_or(u32::MAX);

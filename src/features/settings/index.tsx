@@ -1,4 +1,4 @@
-import { Activity, Languages, Palette, Shield } from 'lucide-react'
+import { Activity, Languages, Palette } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -8,8 +8,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { ClashSettingsCard } from '@/features/settings/ClashSettingsCard'
 import { ProbeBudgetSettings } from '@/features/settings/ProbeBudgetSettings'
 import { ServiceModeCard } from '@/features/settings/ServiceModeCard'
+import { StartupSettingsCard } from '@/features/settings/StartupSettingsCard'
 import { useT } from '@/locales/messages'
 import { type AppLocale, useLocaleStore } from '@/stores/localeStore'
 import {
@@ -58,24 +60,30 @@ export function SettingsFeature() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <ServiceModeCard />
+        <ClashSettingsCard />
+      </div>
 
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <StartupSettingsCard />
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-primary" />
-              <span>{t.settingsDnsTitle}</span>
+              <Palette className="h-4 w-4 text-primary" />
+              <span>{t.settingsThemeTitle}</span>
             </CardTitle>
-            <CardDescription>{t.settingsDnsDesc}</CardDescription>
+            <CardDescription>{t.settingsThemeDesc}</CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
-            <p className="text-foreground">
-              {t.settingsDnsCurrentStatus}
-              <strong className="text-success">
-                {t.settingsDnsStatusHighlight}
-              </strong>
-            </p>
-            <p>• {t.settingsDnsBullet1}</p>
-            <p>• {t.settingsDnsBullet2}</p>
+          <CardContent className="flex flex-wrap gap-2">
+            {themeOptions.map((opt) => (
+              <Button
+                key={opt.value}
+                size="sm"
+                variant={theme === opt.value ? 'default' : 'outline'}
+                onClick={() => setTheme(opt.value)}
+              >
+                {opt.label}
+              </Button>
+            ))}
           </CardContent>
         </Card>
       </div>
@@ -144,28 +152,6 @@ export function SettingsFeature() {
               ))}
             </div>
           </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Palette className="h-4 w-4 text-primary" />
-            <span>{t.settingsThemeTitle}</span>
-          </CardTitle>
-          <CardDescription>{t.settingsThemeDesc}</CardDescription>
-        </CardHeader>
-        <CardContent className="flex gap-2">
-          {themeOptions.map((opt) => (
-            <Button
-              key={opt.value}
-              size="sm"
-              variant={theme === opt.value ? 'default' : 'outline'}
-              onClick={() => setTheme(opt.value)}
-            >
-              {opt.label}
-            </Button>
-          ))}
         </CardContent>
       </Card>
     </div>

@@ -271,7 +271,7 @@ pub async fn render_runtime_config(
     )
     .await;
     let config = crate::core::chain_runtime::ChainRuntimeService::global()
-        .compile_into_runtime(profiles, config)
+        .compile_into_runtime(profiles, config, dns_override.enabled)
         .await?;
     let config = clash_verge_config_render::finalize_config(config);
     notify_discarded_keys(discarded_keys);

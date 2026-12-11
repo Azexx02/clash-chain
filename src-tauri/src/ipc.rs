@@ -115,6 +115,10 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::set_subscription_excluded_nodes,
             cmd::save_custom_proxy_groups,
             cmd::save_workbench_boards,
+            cmd::get_ip_info,
+            cmd::get_runtime_traffic_snapshot,
+            cmd::set_global_dns_override,
+            cmd::save_dns_config_yaml,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
         .dangerously_cast_bigints_to_number()

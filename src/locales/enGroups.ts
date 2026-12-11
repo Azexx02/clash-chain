@@ -38,9 +38,9 @@ export const EN_GROUPS = {
   subNodesDialogImportTitle: 'Review Imported Nodes',
   subNodesDialogManageTitle: 'Manage & Restore Subscription Nodes',
   subNodesDialogImportDesc:
-    'All parsed nodes (including info rows) are preserved. Nodes removed here are hidden from Home, Workbench Asset Pool, and new custom proxy groups (existing groups and placed packages stay unchanged), and can only be restored here.',
+    'All parsed nodes are listed. Removed nodes are hidden from Home and new groups, and can be restored here anytime.',
   subNodesDialogManageDesc:
-    'Choose which subscription nodes to keep or remove. Removed nodes are hidden from Home, Workbench Asset Pool, and new custom groups until restored here.',
+    'Choose which subscription nodes to keep. Removed nodes are hidden until restored here.',
   subNodesSearchPlaceholder: 'Filter by node name or server...',
   subNodesKeepStatus: 'Kept',
   subNodesRemovedStatus: 'Removed',

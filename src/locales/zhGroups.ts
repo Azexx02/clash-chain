@@ -37,9 +37,9 @@ export const ZH_GROUPS = {
   subNodesDialogImportTitle: '确认导入节点保留清单',
   subNodesDialogManageTitle: '管理与恢复订阅节点',
   subNodesDialogImportDesc:
-    '订阅内所有节点已完整解析（含提示信息节点）。从订阅池移除的节点不会出现在首页、节点资产池或新建代理组中（不影响已创建的代理组和已拖入画板的节点包），可随时在此恢复。',
+    '可选择要保留的订阅节点；被移除的节点不会出现在首页与代理组列表中，可随时在此恢复。',
   subNodesDialogManageDesc:
-    '决定订阅节点的全局保留状态；被移除的节点不会显示在首页、节点资产池及新建自定义代理组中，需在此处恢复。',
+    '管理订阅节点的保留状态；被移除的节点将隐藏，可在此随时恢复。',
   subNodesSearchPlaceholder: '按节点名称或域名筛选...',
   subNodesKeepStatus: '已保留',
   subNodesRemovedStatus: '已移除',

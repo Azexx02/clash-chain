@@ -78,3 +78,54 @@ pub fn build_managed_sniffer() -> Mapping {
 fn seq_str(items: &[&str]) -> Value {
     Value::Sequence(items.iter().map(|s| Value::from(*s)).collect())
 }
+
+fn ensure_proxy_server_nameserver(base: &mut Mapping) {
+    let Some(dns) = base.get_mut("dns").and_then(Value::as_mapping_mut) else {
+        return;
+    };
+    let needs_psn = dns.get("respect-rules").and_then(Value::as_bool) == Some(true)
+        && dns
+            .get("proxy-server-nameserver")
+            .and_then(Value::as_sequence)
+            .is_none_or(Vec::is_empty);
+    if needs_psn {
+        dns.insert(
+            Value::from("proxy-server-nameserver"),
+            seq_str(&["223.5.5.5", "119.29.29.29"]),
+        );
+    }
+}
+
+pub fn overlay_compiled_mapping(base: &mut Mapping, compiled: &Mapping, preserve_custom_dns: bool) {
+    let ipv6_enabled = base.get("ipv6").and_then(Value::as_bool).unwrap_or(false);
+    for key in ["mode", "proxies", "proxy-groups", "sniffer", "rules"] {
+        if let Some(val) = compiled.get(key) {
+            base.insert(Value::from(key), val.clone());
+        }
+    }
+    if preserve_custom_dns && base.get("dns").is_some_and(Value::is_mapping) {
+        ensure_proxy_server_nameserver(base);
+    } else if let Some(Value::Mapping(mut dns)) = compiled.get("dns").cloned() {
+        dns.insert(Value::from("ipv6"), Value::from(ipv6_enabled));
+        base.insert(Value::from("dns"), Value::Mapping(dns));
+    }
+    for opt_key in ["proxy-providers", "rule-providers"] {
+        if let Some(val) = compiled.get(opt_key) {
+            base.insert(Value::from(opt_key), val.clone());
+        } else {
+            base.remove(opt_key);
+        }
+    }
+    let mut listeners: Vec<Value> = base
+        .get("listeners")
+        .and_then(Value::as_sequence)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.get("name").and_then(Value::as_str) != Some("_co_probe_in"))
+        .collect();
+    if let Some(Value::Sequence(probe_listeners)) = compiled.get("listeners") {
+        listeners.extend(probe_listeners.iter().cloned());
+    }
+    base.insert(Value::from("listeners"), Value::Sequence(listeners));
+}

@@ -259,6 +259,13 @@ export const commands = {
       boards,
       exits,
     }),
+  getIpInfo: () => __TAURI_INVOKE<IpInfoView>('get_ip_info'),
+  getRuntimeTrafficSnapshot: () =>
+    __TAURI_INVOKE<RuntimeTrafficSnapshot>('get_runtime_traffic_snapshot'),
+  setGlobalDnsOverride: (enabled: boolean) =>
+    __TAURI_INVOKE<boolean>('set_global_dns_override', { enabled }),
+  saveDnsConfigYaml: (content: string) =>
+    __TAURI_INVOKE<null>('save_dns_config_yaml', { content }),
 }
 
 /* Types */
@@ -979,6 +986,20 @@ export type InterfaceAddress =
 
 export type IpAddress = {
   ip: string
+}
+
+export type IpInfoView = {
+  ip: string
+  countryCode: string
+  country: string
+  region: string
+  city: string
+  isp: string
+  org: string
+  asn: number
+  timezone: string
+  longitude: number | null
+  latitude: number | null
 }
 
 export type JsonValue =
@@ -1711,6 +1732,14 @@ export type RunStateView_Serialize = {
 export type RunningMode = 'Service' | 'Sidecar' | 'NotRunning'
 
 export type RuntimeLogs = { [key in string]: [string, string][] }
+
+export type RuntimeTrafficSnapshot = {
+  uploadTotal: number
+  downloadTotal: number
+  activeConnections: number
+  memoryBytes: number
+  coreRunning: boolean
+}
 
 export type SaveProxyPortsOutcome =
   | { status: 'saved' }

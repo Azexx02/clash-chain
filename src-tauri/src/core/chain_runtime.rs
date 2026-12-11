@@ -1,8 +1,8 @@
 use crate::config::{Config, IProfiles};
 use crate::core::CoreManager;
 use crate::core::chain_gateway::{
-    TauriMihomoGateway, allocate_probe_port, load_asset_pool, overlay_compiled_mapping, persist_clash_mode_setting,
-    persist_workspace, sync_mihomo_desired_selections,
+    TauriMihomoGateway, allocate_probe_port, load_asset_pool, persist_clash_mode_setting, persist_workspace,
+    sync_mihomo_desired_selections,
 };
 use crate::core::chain_scan::ScanRegistry;
 use crate::core::manager::RunningMode;
@@ -97,21 +97,23 @@ impl ChainRuntimeService {
         *guard = CancellationToken::new();
     }
 
-    pub async fn compile_into_runtime(&self, profiles: &IProfiles, mut base_config: Mapping) -> Result<Mapping> {
+    pub async fn compile_into_runtime(
+        &self,
+        profiles: &IProfiles,
+        mut base: Mapping,
+        custom_dns: bool,
+    ) -> Result<Mapping> {
         let pool = load_asset_pool(profiles).await?;
         let mut workspace = self.workspace.read().await.clone();
         let mut alerts = rebind_workspace(&mut workspace, &pool);
-        let compiled = compile_workspace(&workspace, &pool, self.probe_port)?;
-        alerts.extend(compiled.alerts.clone());
-
-        let mut stored_compiled = compiled.clone();
-        stored_compiled.alerts = alerts;
-
-        overlay_compiled_mapping(&mut base_config, &compiled.config);
+        let mut compiled = compile_workspace(&workspace, &pool, self.probe_port)?;
+        alerts.extend(compiled.alerts);
+        compiled.alerts = alerts;
+        chain_outbound::overlay_compiled_mapping(&mut base, &compiled.config, custom_dns);
         *self.asset_pool.write().await = pool;
         *self.workspace.write().await = workspace;
-        *self.last_compilation.write().await = Some(stored_compiled);
-        Ok(base_config)
+        *self.last_compilation.write().await = Some(compiled);
+        Ok(base)
     }
 
     pub async fn desired_global_target(&self) -> Option<String> {
@@ -126,8 +128,7 @@ impl ChainRuntimeService {
 
     pub async fn sync_after_core_reload(&self) {
         let _sync_guard = self.sync_lock.lock().await;
-        let compiled = self.last_compilation.read().await.clone();
-        let Some(compiled) = compiled else {
+        let Some(compiled) = self.last_compilation.read().await.clone() else {
             return;
         };
         let probe = self.workspace.read().await.probe.clone();
@@ -333,14 +334,13 @@ impl ChainRuntimeService {
         let pool = load_asset_pool(&profiles).await?;
         let mut ws = self.workspace.read().await.clone();
         let mut alerts = rebind_workspace(&mut ws, &pool);
-        let compiled = compile_workspace(&ws, &pool, self.probe_port)?;
-        alerts.extend(compiled.alerts.clone());
-        let mut stored = compiled;
-        stored.alerts = alerts;
+        let mut compiled = compile_workspace(&ws, &pool, self.probe_port)?;
+        alerts.extend(compiled.alerts);
+        compiled.alerts = alerts;
 
         *self.asset_pool.write().await = pool;
         *self.workspace.write().await = ws;
-        *self.last_compilation.write().await = Some(stored);
+        *self.last_compilation.write().await = Some(compiled);
         Ok(())
     }
 }

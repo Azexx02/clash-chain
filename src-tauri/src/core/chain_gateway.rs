@@ -302,30 +302,3 @@ pub(crate) async fn load_asset_pool(profiles: &IProfiles) -> Result<AssetPool> {
     }
     Ok(AssetPool::from_subscriptions(subscriptions))
 }
-
-pub(crate) fn overlay_compiled_mapping(base: &mut Mapping, compiled: &Mapping) {
-    for key in ["mode", "proxies", "proxy-groups", "dns", "sniffer", "rules"] {
-        if let Some(val) = compiled.get(key) {
-            base.insert(Value::from(key), val.clone());
-        }
-    }
-    for opt_key in ["proxy-providers", "rule-providers"] {
-        if let Some(val) = compiled.get(opt_key) {
-            base.insert(Value::from(opt_key), val.clone());
-        } else {
-            base.remove(opt_key);
-        }
-    }
-    let mut listeners: Vec<Value> = base
-        .get("listeners")
-        .and_then(Value::as_sequence)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|entry| entry.get("name").and_then(Value::as_str) != Some("_co_probe_in"))
-        .collect();
-    if let Some(Value::Sequence(probe_listeners)) = compiled.get("listeners") {
-        listeners.extend(probe_listeners.iter().cloned());
-    }
-    base.insert(Value::from("listeners"), Value::Sequence(listeners));
-}

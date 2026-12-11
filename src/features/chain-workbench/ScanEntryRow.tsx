@@ -1,9 +1,29 @@
 import { Check } from 'lucide-react'
 
-import type { PathScanEntry, ScanProgress, ScanStage } from '@/api/chain'
+import type {
+  PathOrigin,
+  PathScanEntry,
+  ScanProgress,
+  ScanStage,
+} from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { type MessageMap, useT } from '@/locales/messages'
+
+function originLabel(origin: PathOrigin, t: MessageMap): string {
+  switch (origin) {
+    case 'manual_primary':
+      return t.scanOriginManualPrimary
+    case 'manual_backup':
+      return t.scanOriginManualBackup
+    case 'auto1_hop':
+      return t.scanOriginAuto1Hop
+    case 'auto2_hop':
+      return t.scanOriginAuto2Hop
+    case 'direct':
+      return t.scanOriginDirect
+  }
+}
 
 function formatThroughput(kbps: number | null): string {
   if (kbps === null) {
@@ -58,7 +78,7 @@ export function ScanEntryRow({
           <span className="truncate font-medium text-foreground">
             {hopsLabel}
           </span>
-          <Badge variant="outline">{entry.origin}</Badge>
+          <Badge variant="outline">{originLabel(entry.origin, t)}</Badge>
           {entry.bridgeBypass && (
             <Badge variant="success">{t.scanBridgeBypass}</Badge>
           )}

@@ -16,6 +16,7 @@ pub mod graph_compile;
 pub mod graph_validate;
 pub mod guard;
 pub mod history;
+mod history_engine;
 pub mod history_filter;
 pub mod initial_probe;
 pub mod ip_verify;
@@ -39,6 +40,7 @@ pub use asset::{AssetPool, GroupCapsuleSummary, PhysicalNode, SubscriptionAsset,
 pub use bottleneck::{ExitBottleneckHint, detect_exit_bottleneck};
 pub use compiler::{CompilationOutput, CompiledExitInfo, compile_mode_2a, compile_workspace};
 pub use dag::{CompiledPath, validate_exit_dag, validate_exit_dag_with_pool};
+pub use dns::overlay_compiled_mapping;
 pub use error::ChainError;
 pub use fingerprint::compute_proxy_fingerprint;
 pub use gateway::PassivePathTraffic;

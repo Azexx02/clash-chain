@@ -170,7 +170,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         state.telemetry.last_rtt_ms = Some(rtt);
         apply_active_path_meta(&mut state.telemetry, &path);
         state.telemetry.state = running_state(&path, is_manual_degraded(&state.info.paths, &path));
-        state.telemetry.message = Some("Applied scanned path selection".to_owned());
+        state.telemetry.message = None;
         drop(state);
         self.bump_revision();
         Ok(())

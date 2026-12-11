@@ -12,7 +12,9 @@ import {
 } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { ExitStatusCard } from '@/features/home/ExitStatusCard'
+import { IpInfoCard } from '@/features/home/IpInfoCard'
 import { RegularNodeTile } from '@/features/home/RegularNodeTile'
+import { TrafficStatsCard } from '@/features/home/TrafficStatsCard'
 import {
   canToggleTun,
   getTunAvailability,
@@ -79,6 +81,7 @@ export function HomeFeature() {
   const currentTarget = isGlobal
     ? routing.globalOutbound
     : routing.defaultOutbound
+  const outboundKey = `${routing.mode}:${JSON.stringify(currentTarget)}`
   const excludedSet = new Set(subscriptionExcludedNodes)
   const regularNodes: Array<{ label: string; node: NodeRef }> = []
   for (const sub of subscriptions) {
@@ -163,6 +166,10 @@ export function HomeFeature() {
           </CardHeader>
         </Card>
       </div>
+
+      <IpInfoCard outboundKey={outboundKey} />
+
+      <TrafficStatsCard />
 
       <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
