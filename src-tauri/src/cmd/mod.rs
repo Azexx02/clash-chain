@@ -97,6 +97,7 @@ pub mod backup;
 pub mod chain;
 pub mod clash;
 pub mod dashboard;
+mod dashboard_memory;
 pub mod lightweight;
 pub mod listener;
 pub mod media_unlock_checker;

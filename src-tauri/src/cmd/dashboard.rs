@@ -257,6 +257,7 @@ pub async fn get_ip_info() -> CmdResult<IpInfoView> {
 #[specta::specta]
 pub async fn get_runtime_traffic_snapshot() -> CmdResult<RuntimeTrafficSnapshot> {
     if matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
+        super::dashboard_memory::reset_core_memory_stream().await;
         return Ok(RuntimeTrafficSnapshot::default());
     }
     let conns = Handle::mihomo().get_connections().await.stringify_err()?;
@@ -265,11 +266,12 @@ pub async fn get_runtime_traffic_snapshot() -> CmdResult<RuntimeTrafficSnapshot>
         .as_ref()
         .and_then(|list| u32::try_from(list.len()).ok())
         .unwrap_or(u32::MAX);
+    let memory_bytes = super::dashboard_memory::read_core_memory_bytes(conns.memory).await;
     Ok(RuntimeTrafficSnapshot {
         upload_total: conns.upload_total,
         download_total: conns.download_total,
         active_connections,
-        memory_bytes: conns.memory,
+        memory_bytes,
         core_running: true,
     })
 }

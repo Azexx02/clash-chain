@@ -18,9 +18,7 @@ export const ZH_DASHBOARD = {
   ipRetryBtn: '重试',
 
   trafficTitle: '流量统计',
-  trafficWindow1m: '1 分钟',
-  trafficWindow5m: '5 分钟',
-  trafficWindow10m: '10 分钟',
+  trafficWindow1m: '近 1 分钟',
   trafficLegendUp: '上传',
   trafficLegendDown: '下载',
   trafficUpSpeed: '上传速度',

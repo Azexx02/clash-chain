@@ -24,12 +24,13 @@ interface TrafficSamplePoint {
   downBps: number
 }
 
-type WindowSeconds = 60 | 300 | 600
-const MAX_BUFFER_POINTS = 600
+const MAX_BUFFER_POINTS = 60
 const CHART_W = 640
 const CHART_H = 92
-const AMBER_BADGE = 'bg-amber-500/12 text-amber-600 dark:text-amber-400'
-const EMERALD_BADGE = 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+const UPLOAD_CARD = 'border-orange-500/20 bg-orange-500/6'
+const UPLOAD_BADGE = 'bg-orange-500/12 text-orange-500 dark:text-orange-400'
+const DOWNLOAD_CARD = 'border-sky-500/20 bg-sky-500/6'
+const DOWNLOAD_BADGE = 'bg-sky-500/12 text-sky-500 dark:text-sky-400'
 
 function buildPolyline(
   points: TrafficSamplePoint[],
@@ -50,18 +51,16 @@ function buildPolyline(
     .join(' ')
 }
 
-function formatClock(ts: number, showSeconds: boolean): string {
+function formatClock(ts: number): string {
   const d = new Date(ts)
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
-  if (!showSeconds) return `${hh}:${mm}`
   const ss = String(d.getSeconds()).padStart(2, '0')
   return `${hh}:${mm}:${ss}`
 }
 
 export function TrafficStatsCard() {
   const t = useT()
-  const [windowSecs, setWindowSecs] = useState<WindowSeconds>(600)
   const [samples, setSamples] = useState<TrafficSamplePoint[]>([])
   const [latest, setLatest] = useState<RuntimeTrafficSnapshot>({
     uploadTotal: 0,
@@ -118,45 +117,45 @@ export function TrafficStatsCard() {
     }
   }, [])
 
-  const visibleSamples = samples.slice(-Math.min(samples.length, windowSecs))
-
   const maxBps =
-    visibleSamples.reduce(
-      (peak, s) => Math.max(peak, s.upBps, s.downBps),
-      1024,
-    ) * 1.15
-  const currentSample = visibleSamples.at(-1)
+    samples.reduce((peak, s) => Math.max(peak, s.upBps, s.downBps), 1024) * 1.15
+  const currentSample = samples.at(-1)
 
-  const statTiles: Array<[string, string, LucideIcon, string]> = [
+  const statTiles: Array<[string, string, LucideIcon, string, string]> = [
     [
       t.trafficUpSpeed,
       `${formatBytes(currentSample?.upBps ?? 0)}/s`,
       ArrowUp,
-      AMBER_BADGE,
+      UPLOAD_CARD,
+      UPLOAD_BADGE,
     ],
     [
       t.trafficDownSpeed,
       `${formatBytes(currentSample?.downBps ?? 0)}/s`,
       ArrowDown,
-      EMERALD_BADGE,
+      DOWNLOAD_CARD,
+      DOWNLOAD_BADGE,
     ],
     [
       t.trafficActiveConns,
       latest.coreRunning ? String(latest.activeConnections) : '—',
       Link2,
-      'bg-teal-500/12 text-teal-600 dark:text-teal-400',
+      'border-emerald-500/20 bg-emerald-500/6',
+      'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
     ],
     [
       t.trafficUpTotal,
       formatBytes(latest.uploadTotal),
       CloudUpload,
-      AMBER_BADGE,
+      UPLOAD_CARD,
+      UPLOAD_BADGE,
     ],
     [
       t.trafficDownTotal,
       formatBytes(latest.downloadTotal),
       CloudDownload,
-      EMERALD_BADGE,
+      DOWNLOAD_CARD,
+      DOWNLOAD_BADGE,
     ],
     [
       t.trafficCoreMem,
@@ -164,49 +163,48 @@ export function TrafficStatsCard() {
         ? formatBytes(latest.memoryBytes)
         : t.trafficCoreStopped,
       Cpu,
-      'bg-slate-500/12 text-slate-600 dark:text-slate-300',
+      'border-rose-500/20 bg-rose-500/6',
+      'bg-rose-500/12 text-rose-500 dark:text-rose-400',
     ],
   ]
 
   const chartSeries = [
     {
       id: 'traffic-down-fill',
-      pts: buildPolyline(visibleSamples, (p) => p.downBps, maxBps),
-      color: '#10b981',
-      top: 0.16,
+      pts: buildPolyline(samples, (p) => p.downBps, maxBps),
+      color: '#2e90fa',
+      top: 0.14,
       bot: 0.01,
     },
     {
       id: 'traffic-up-fill',
-      pts: buildPolyline(visibleSamples, (p) => p.upBps, maxBps),
-      color: '#f59e0b',
+      pts: buildPolyline(samples, (p) => p.upBps, maxBps),
+      color: '#f97316',
       top: 0.08,
       bot: 0,
     },
   ]
 
   const timeTicks = useMemo(() => {
-    const len = visibleSamples.length
+    const len = samples.length
     if (len === 0) return []
     if (len === 1) {
-      const s = visibleSamples[0]!
-      return [{ ts: s.ts, label: formatClock(s.ts, true) }]
+      const s = samples[0]!
+      return [{ ts: s.ts, label: formatClock(s.ts) }]
     }
-    const showSec =
-      visibleSamples[len - 1]!.ts - visibleSamples[0]!.ts < 180_000
     const count = Math.min(5, len)
     return Array.from({ length: count }, (_, i) => {
-      const s = visibleSamples[Math.round((i * (len - 1)) / (count - 1))]!
-      return { ts: s.ts, label: formatClock(s.ts, showSec) }
+      const s = samples[Math.round((i * (len - 1)) / (count - 1))]!
+      return { ts: s.ts, label: formatClock(s.ts) }
     })
-  }, [visibleSamples])
+  }, [samples])
 
   return (
     <Card>
       <CardContent className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary">
               <Activity className="h-4 w-4" />
             </span>
             <h2 className="text-sm font-semibold text-foreground">
@@ -214,29 +212,9 @@ export function TrafficStatsCard() {
             </h2>
           </div>
 
-          <div className="flex items-center gap-1 rounded-md border border-border bg-muted/70 p-0.5">
-            {(
-              [
-                [60, t.trafficWindow1m],
-                [300, t.trafficWindow5m],
-                [600, t.trafficWindow10m],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                className={cn(
-                  'rounded px-2.5 py-0.5 text-[11px] font-medium transition-colors',
-                  windowSecs === val
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-                onClick={() => setWindowSecs(val)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <span className="rounded-md bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground">
+            {t.trafficWindow1m}
+          </span>
         </div>
 
         <div className="relative rounded-md border border-border/80 bg-muted/30 px-3 pt-2 pb-2">
@@ -244,11 +222,11 @@ export function TrafficStatsCard() {
             <span className="font-mono">{`${formatBytes(maxBps)}/s`}</span>
             <div className="flex items-center gap-3 font-medium">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
+                <span className="h-2 w-2 rounded-full bg-orange-500" />
                 {t.trafficLegendUp}
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span className="h-2 w-2 rounded-full bg-sky-500" />
                 {t.trafficLegendDown}
               </span>
             </div>
@@ -319,14 +297,17 @@ export function TrafficStatsCard() {
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {statTiles.map(([label, value, Icon, badgeClass]) => (
+          {statTiles.map(([label, value, Icon, cardClass, badgeClass]) => (
             <div
               key={label}
-              className="flex items-center gap-2.5 rounded-lg border border-border/70 bg-muted/25 px-3 py-2"
+              className={cn(
+                'flex items-center gap-2.5 rounded-lg border px-3 py-2',
+                cardClass,
+              )}
             >
               <span
                 className={cn(
-                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-md',
+                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full',
                   badgeClass,
                 )}
               >

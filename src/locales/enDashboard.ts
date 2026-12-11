@@ -22,9 +22,7 @@ export const EN_DASHBOARD: DashboardMessageMap = {
   ipRetryBtn: 'Retry',
 
   trafficTitle: 'Traffic Stats',
-  trafficWindow1m: '1 min',
-  trafficWindow5m: '5 min',
-  trafficWindow10m: '10 min',
+  trafficWindow1m: 'Last 1 min',
   trafficLegendUp: 'Upload',
   trafficLegendDown: 'Download',
   trafficUpSpeed: 'Upload Speed',
