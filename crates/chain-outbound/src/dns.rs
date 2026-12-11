@@ -98,7 +98,14 @@ fn ensure_proxy_server_nameserver(base: &mut Mapping) {
 
 pub fn overlay_compiled_mapping(base: &mut Mapping, compiled: &Mapping, preserve_custom_dns: bool) {
     let ipv6_enabled = base.get("ipv6").and_then(Value::as_bool).unwrap_or(false);
-    for key in ["mode", "proxies", "proxy-groups", "sniffer", "rules"] {
+    for key in [
+        "mode",
+        "find-process-mode",
+        "proxies",
+        "proxy-groups",
+        "sniffer",
+        "rules",
+    ] {
         if let Some(val) = compiled.get(key) {
             base.insert(Value::from(key), val.clone());
         }

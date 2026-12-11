@@ -467,6 +467,9 @@ export type ConnectionAuditItem =
 export type ConnectionAuditItem_Deserialize = {
   id: string
   process: string
+  processPath: string
+  processSource: string
+  inboundType: string
   host: string
   destinationIp: string
   destinationPort: string
@@ -484,6 +487,9 @@ export type ConnectionAuditItem_Deserialize = {
 export type ConnectionAuditItem_Serialize = {
   id: string
   process: string
+  processPath: string
+  processSource: string
+  inboundType: string
   host: string
   destinationIp: string
   destinationPort: string

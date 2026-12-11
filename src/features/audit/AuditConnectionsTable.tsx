@@ -12,9 +12,26 @@ import type { ConnectionAuditItem } from '@/api/chain'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { formatBytes } from '@/lib/utils'
-import { useT } from '@/locales/messages'
+import { type MessageMap, useT } from '@/locales/messages'
 
 const columnHelper = createColumnHelper<ConnectionAuditItem>()
+
+function layerLabel(layer: string, t: MessageMap): string {
+  switch (layer) {
+    case 'layer1_claim':
+      return t.auditLayer1Claim
+    case 'layer2_builtin':
+      return t.auditLayer2Builtin
+    case 'layer3_default':
+      return t.auditLayer3Default
+    case 'system_bypass':
+      return t.auditLayerSystemBypass
+    case 'global':
+      return t.auditLayerGlobal
+    default:
+      return layer
+  }
+}
 
 interface AuditConnectionsTableProps {
   data: ConnectionAuditItem[]
@@ -34,13 +51,41 @@ export function AuditConnectionsTable({
         header: t.auditColProcessTarget,
         cell: (info) => {
           const item = info.row.original
+          const target =
+            item.host || `${item.destinationIp}:${item.destinationPort}`
           return (
             <div className="min-w-0">
               <p className="truncate font-medium text-foreground">
-                {item.process || t.auditUnknownProcess} ·{' '}
-                {item.host || `${item.destinationIp}:${item.destinationPort}`}
+                {item.processSource === 'core_inner' ? (
+                  <Badge
+                    variant="secondary"
+                    className="mr-1.5 px-1.5 py-0 text-[10px]"
+                  >
+                    {t.auditCoreInner}
+                  </Badge>
+                ) : item.processSource === 'chain_probe' ? (
+                  <Badge
+                    variant="secondary"
+                    className="mr-1.5 px-1.5 py-0 text-[10px]"
+                  >
+                    {t.auditChainProbe}
+                  </Badge>
+                ) : item.process ? (
+                  <span
+                    title={item.processPath || item.process}
+                    className="font-semibold"
+                  >
+                    {item.process} ·{' '}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {t.auditUnknownProcess} ·{' '}
+                  </span>
+                )}
+                <span>{target}</span>
               </p>
               <p className="truncate text-[11px] text-muted-foreground">
+                {item.inboundType ? `${item.inboundType} · ` : ''}
                 {item.network.toUpperCase()} {item.destinationIp}:
                 {item.destinationPort}
               </p>
@@ -55,7 +100,7 @@ export function AuditConnectionsTable({
           return (
             <div className="flex flex-col gap-0.5">
               <Badge variant="outline" className="w-fit">
-                {item.matchedLayer}
+                {layerLabel(item.matchedLayer, t)}
               </Badge>
               <span className="truncate text-[11px] text-muted-foreground">
                 {item.rule} {item.rulePayload}

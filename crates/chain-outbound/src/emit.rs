@@ -218,6 +218,7 @@ pub(crate) fn assemble_mihomo_mapping(
         RoutingMode::Global => "global",
     };
     cfg.insert(Value::from("mode"), Value::from(mode_str));
+    cfg.insert(Value::from("find-process-mode"), Value::from("always"));
     cfg.insert(Value::from("proxies"), Value::Sequence(proxies));
     cfg.insert(Value::from("proxy-groups"), Value::Sequence(proxy_groups));
     cfg.insert(Value::from("dns"), Value::Mapping(dns));

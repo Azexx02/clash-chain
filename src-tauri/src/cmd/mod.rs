@@ -93,6 +93,7 @@ pub fn proxy_aware_error(error: &anyhow::Error) -> CommandFailure {
 
 // Command modules
 pub mod app;
+mod audit_process;
 pub mod backup;
 pub mod chain;
 pub mod clash;

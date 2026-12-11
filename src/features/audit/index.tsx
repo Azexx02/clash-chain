@@ -33,6 +33,8 @@ export function AuditFeature() {
   const [connections, setConnections] = useState<ConnectionAuditItem[]>([])
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [query, setQuery] = useState('')
+  const [activeTab, setActiveTab] = useState('audit')
+  const [autoRefresh, setAutoRefresh] = useState(true)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -50,6 +52,16 @@ export function AuditFeature() {
       setErrorMsg(normalizeCommandError(error))
     }
   }, [])
+
+  useEffect(() => {
+    if (!autoRefresh || activeTab !== 'audit') return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        void loadAll()
+      }
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [activeTab, autoRefresh, loadAll])
 
   useEffect(() => {
     let active = true
@@ -141,11 +153,18 @@ export function AuditFeature() {
     return connections.filter(
       (c) =>
         c.process.toLowerCase().includes(lower) ||
+        c.processPath.toLowerCase().includes(lower) ||
         c.host.toLowerCase().includes(lower) ||
         c.outboundLabel.toLowerCase().includes(lower) ||
-        c.destinationIp.toLowerCase().includes(lower),
+        c.destinationIp.toLowerCase().includes(lower) ||
+        c.rulePayload.toLowerCase().includes(lower),
     )
   }, [connections, query])
+
+  const identifiedCount = useMemo(
+    () => connections.filter((c) => c.process.length > 0).length,
+    [connections],
+  )
 
   return (
     <div className="flex flex-col gap-5">
@@ -156,17 +175,26 @@ export function AuditFeature() {
           </h1>
           <p className="text-xs text-muted-foreground">{t.auditSubtitle}</p>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={refreshing}
-          onClick={() => {
-            void handleManualRefresh()
-          }}
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>{refreshing ? t.refreshingBtn : t.refreshDataBtn}</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant={autoRefresh ? 'secondary' : 'outline'}
+            onClick={() => setAutoRefresh((prev) => !prev)}
+          >
+            {autoRefresh ? t.auditAutoRefreshOn : t.auditAutoRefreshOff}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => {
+              void handleManualRefresh()
+            }}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>{refreshing ? t.refreshingBtn : t.refreshDataBtn}</span>
+          </Button>
+        </div>
       </div>
 
       {errorMsg && (
@@ -181,7 +209,7 @@ export function AuditFeature() {
         </div>
       )}
 
-      <Tabs defaultValue="audit">
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="audit">
             {t.auditTabConnections} ({filtered.length})
@@ -194,7 +222,16 @@ export function AuditFeature() {
         <TabsContent value="audit">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-4">
-              <CardTitle>{t.auditTableTitle}</CardTitle>
+              <div className="flex items-center gap-3">
+                <CardTitle>{t.auditTableTitle}</CardTitle>
+                <span className="text-xs text-muted-foreground">
+                  {t.auditSummaryPrefix}
+                  {connections.length}
+                  {t.auditSummaryMid}
+                  {identifiedCount}
+                  {t.auditSummarySuffix}
+                </span>
+              </div>
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}

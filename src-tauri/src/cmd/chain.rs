@@ -1,3 +1,4 @@
+use super::audit_process::{OsSocketProcessIndex, resolve_connection_process};
 use super::{CmdResult, StringifyErr as _, coded_error};
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
@@ -13,6 +14,9 @@ use tauri_plugin_mihomo::models::Connection;
 pub struct ConnectionAuditItem {
     pub id: String,
     pub process: String,
+    pub process_path: String,
+    pub process_source: String,
+    pub inbound_type: String,
     pub host: String,
     pub destination_ip: String,
     pub destination_port: String,
@@ -211,11 +215,12 @@ pub async fn get_active_connections_audit() -> CmdResult<Vec<ConnectionAuditItem
         .map(|e| (e.id.as_str(), e.display_name.as_str()))
         .collect();
 
+    let mut os_index = None;
     let items = connections
         .connections
         .unwrap_or_default()
         .into_iter()
-        .map(|conn| map_connection_audit(conn, &snapshot, &exit_names))
+        .map(|conn| map_connection_audit(conn, &snapshot, &exit_names, &mut os_index))
         .collect();
     Ok(items)
 }
@@ -224,7 +229,9 @@ fn map_connection_audit(
     conn: Connection,
     snapshot: &ChainSnapshotView,
     exit_names: &HashMap<&str, &str>,
+    os_index: &mut Option<OsSocketProcessIndex>,
 ) -> ConnectionAuditItem {
+    let resolved_process = resolve_connection_process(&conn, os_index);
     let chain_exit_id = conn.chains.iter().find_map(|c| {
         c.strip_prefix("_co.")
             .and_then(|rest| rest.strip_suffix(".sel"))
@@ -242,7 +249,7 @@ fn map_connection_audit(
         .and_then(|id| snapshot.telemetry.get(id))
         .and_then(|t| t.observed_exit_ip.clone());
 
-    let matched_layer = classify_matched_layer(&conn, snapshot);
+    let matched_layer = classify_matched_layer(&conn, &resolved_process.name, snapshot);
     let host = if conn.metadata.host.is_empty() {
         conn.metadata.destination_ip.clone()
     } else {
@@ -251,7 +258,10 @@ fn map_connection_audit(
 
     ConnectionAuditItem {
         id: conn.id,
-        process: conn.metadata.process,
+        process: resolved_process.name,
+        process_path: resolved_process.path,
+        process_source: resolved_process.source.to_owned(),
+        inbound_type: conn.metadata.connection_type.as_str().to_owned(),
         host,
         destination_ip: conn.metadata.destination_ip,
         destination_port: conn.metadata.destination_port,
@@ -267,7 +277,7 @@ fn map_connection_audit(
     }
 }
 
-fn classify_matched_layer(conn: &Connection, snapshot: &ChainSnapshotView) -> String {
+fn classify_matched_layer(conn: &Connection, resolved_process: &str, snapshot: &ChainSnapshotView) -> String {
     if snapshot.workspace.routing.mode == RoutingMode::Global {
         return "global".to_owned();
     }
@@ -286,7 +296,7 @@ fn classify_matched_layer(conn: &Connection, snapshot: &ChainSnapshotView) -> St
         .iter()
         .filter(|c| c.enabled)
         .any(|c| match &c.match_rule {
-            ClaimMatch::Process(p) => p.eq_ignore_ascii_case(&conn.metadata.process),
+            ClaimMatch::Process(p) => p.eq_ignore_ascii_case(resolved_process),
             ClaimMatch::Domain(d) => conn.rule_payload.contains(d.as_str()) || conn.metadata.host.contains(d.as_str()),
             ClaimMatch::Ip(ip) => conn.rule_payload.contains(ip.as_str()),
             ClaimMatch::ServicePack(_) => conn.rule == "DomainSuffix",

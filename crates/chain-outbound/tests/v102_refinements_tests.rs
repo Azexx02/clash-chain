@@ -237,6 +237,7 @@ async fn apply_scanned_auto_path_stays_auto_steady_without_warning_message() {
     };
 
     let compiled = compile_workspace(&ws, &pool, 17899).unwrap();
+    assert_eq!(compiled.config["find-process-mode"].as_str(), Some("always"));
     let path_obj = compiled.compiled_exits["exit_us"].paths[0].obj_name.clone();
     let gw = Arc::new(MockGateway::new());
     let clock = Arc::new(MockClock {
@@ -261,8 +262,10 @@ fn overlay_compiled_mapping_preserves_custom_dns_and_syncs_ipv6() {
         "ipv6: true\ndns:\n  enable: true\n  enhanced-mode: redir-host\n  respect-rules: true\n  nameserver: [9.9.9.9]\n",
     )
     .unwrap();
-    let compiled: Mapping =
-        serde_yaml_ng::from_str("mode: rule\ndns:\n  enable: true\n  ipv6: false\n  nameserver: [1.1.1.1]\n").unwrap();
+    let compiled: Mapping = serde_yaml_ng::from_str(
+        "mode: rule\nfind-process-mode: always\ndns:\n  enable: true\n  ipv6: false\n  nameserver: [1.1.1.1]\n",
+    )
+    .unwrap();
 
     // When custom DNS override is active, keep custom nameservers and auto-fill proxy-server-nameserver.
     let mut custom_base = base.clone();
@@ -270,6 +273,7 @@ fn overlay_compiled_mapping_preserves_custom_dns_and_syncs_ipv6() {
     let custom_dns = custom_base["dns"].as_mapping().unwrap();
     assert_eq!(custom_dns["nameserver"][0].as_str(), Some("9.9.9.9"));
     assert!(custom_dns.contains_key("proxy-server-nameserver"));
+    assert_eq!(custom_base["find-process-mode"].as_str(), Some("always"));
 
     // When managed DNS is used, sync dns.ipv6 with base ipv6 setting.
     chain_outbound::overlay_compiled_mapping(&mut base, &compiled, false);
