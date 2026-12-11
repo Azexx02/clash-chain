@@ -57,7 +57,7 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refresh()
-    }, 150)
+    }, 350)
     return () => {
       window.clearTimeout(timer)
     }

@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils'
 import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useServiceStore } from '@/stores/serviceStore'
-import { useTelemetryStore } from '@/stores/telemetryStore'
+import { useExitTelemetry, useTelemetryStore } from '@/stores/telemetryStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
 function isSameOutbound(a: OutboundTarget, b: OutboundTarget): boolean {
@@ -66,6 +66,16 @@ export function HomeFeature() {
   const probeError = useTelemetryStore((s) => s.probeError)
   const probeNodes = useTelemetryStore((s) => s.probeNodes)
 
+  const isGlobal = routing?.mode === 'global'
+  const activeTarget = routing
+    ? isGlobal
+      ? routing.globalOutbound
+      : routing.defaultOutbound
+    : null
+  const activeExitId =
+    activeTarget?.kind === 'chainExit' ? activeTarget.exit_id : ''
+  const currentExitTelemetry = useExitTelemetry(activeExitId)
+
   if (!routing) {
     return null
   }
@@ -77,11 +87,17 @@ export function HomeFeature() {
     verge?.enable_tun_mode === true,
   )
 
-  const isGlobal = routing.mode === 'global'
   const currentTarget = isGlobal
     ? routing.globalOutbound
     : routing.defaultOutbound
-  const outboundKey = `${routing.mode}:${JSON.stringify(currentTarget)}`
+  const outboundKey = [
+    routing.mode,
+    JSON.stringify(currentTarget),
+    runtimeState?.mode ?? '',
+    currentExitTelemetry?.activePathObj ?? '',
+    currentExitTelemetry?.observedExitIp ?? '',
+    verge?.verge_mixed_port ?? clashInfo?.mixed_port ?? '',
+  ].join('|')
   const excludedSet = new Set(subscriptionExcludedNodes)
   const regularNodes: Array<{ label: string; node: NodeRef }> = []
   for (const sub of subscriptions) {

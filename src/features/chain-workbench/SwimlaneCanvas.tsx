@@ -254,7 +254,6 @@ export function SwimlaneCanvas({
       <CanvasToolbar
         boards={boards}
         selectedBoardId={activeBoard.id}
-        splitMode={splitMode}
         canUndo={canUndo}
         activeRouteText={activeRouteText}
         activeRouteRttMs={activeRouteRttMs}

@@ -10,7 +10,6 @@ import { modifierLabel, usePreferencesStore } from '@/stores/preferencesStore'
 interface CanvasToolbarProps {
   boards: WorkbenchBoard[]
   selectedBoardId: string
-  splitMode: boolean
   canUndo: boolean
   activeRouteText: string | null
   activeRouteRttMs: number | null
@@ -31,7 +30,6 @@ function rttToneClass(rtt: number | null): string {
 export function CanvasToolbar({
   boards,
   selectedBoardId,
-  splitMode,
   canUndo,
   activeRouteText,
   activeRouteRttMs,
@@ -65,10 +63,7 @@ export function CanvasToolbar({
     <div className="flex flex-col gap-1.5 border-b border-border bg-card/60 px-4 py-2 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-semibold text-foreground">
-            {splitMode ? t.laneSplit : t.laneUnified}
-          </span>
-          <div className="flex flex-wrap items-center gap-1 pl-2">
+          <div className="flex flex-wrap items-center gap-1">
             <span className="text-[11px] text-muted-foreground">
               {t.boardPrefix}
             </span>

@@ -11,8 +11,6 @@ export const EN_WORKBENCH: WorkbenchMessageMap = {
   deleteBoardTip: 'Delete topology group',
   renameBoardTip: 'Rename topology group',
   undo: 'Undo',
-  laneUnified: '3 Lanes: Local → Relay Pool → Exit',
-  laneSplit: '4 Lanes: Local → Tier 1 → Tier 2 → Exit',
   legendColor: 'Green=Auto · Blue=Custom · Gold=Priority',
   legendFlow: 'Animated Dashed=Active · Solid=Static',
   legendPrioritySuffix: '+Drag=Priority',
@@ -29,8 +27,7 @@ export const EN_WORKBENCH: WorkbenchMessageMap = {
 
   assetPoolTitle: 'Subscriptions & Node Pool',
   assetPoolSourcesSuffix: ' sources',
-  assetPoolSubtitle:
-    'Drag packages or physical nodes onto canvas (canvas removals do not affect pool)',
+  assetPoolSubtitle: 'Drag nodes or packages onto the canvas',
   assetSearchPlaceholder: 'Search nodes, groups or hosts…',
   assetRemovedPrefix: 'Removed ',
   assetRemovedSuffix: ' nodes',
@@ -38,8 +35,7 @@ export const EN_WORKBENCH: WorkbenchMessageMap = {
   assetEmptyTip:
     'No subscriptions loaded yet. Import one on Subscriptions page.',
   assetRestoreToPoolTip: 'Restore to asset pool',
-  assetRemoveFromPoolTip:
-    'Remove from node asset pool (affects newly dropped packages only; Home & placed packages unchanged)',
+  assetRemoveFromPoolTip: 'Remove from asset pool',
   assetAddRelayTip: 'Add to relay lane',
   assetAddTier2Tip: 'Add to Tier 2 relay lane',
   assetTier1Short: 'T1',
@@ -85,8 +81,7 @@ export const EN_WORKBENCH: WorkbenchMessageMap = {
   collapsePkgTip: 'Collapse package members',
   expandPkgTip: 'Expand package members',
   removeFromPoolTip: 'Remove from topology group pool',
-  removePkgMemberTip:
-    'Remove from this canvas package (does not affect Asset Pool)',
+  removePkgMemberTip: 'Remove from this package',
   exitStatusAuto: 'Full Auto Select',
   exitStatusManualAnchored: 'Custom / Anchored Route',
   exitStatusSegmentBound: 'Auto · Segment Coupled',

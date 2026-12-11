@@ -1,7 +1,7 @@
 use super::{CmdResult, StringifyErr as _, coded_error, proxy_aware_error};
 use crate::config::dns::{ProfileDnsSettings, dns_override_source};
 use crate::config::profiles::{PROFILE_WRITE_LOCK, current_mapping};
-use crate::config::{Config, mihomo_yaml};
+use crate::config::{Config, MixedPort, mihomo_yaml};
 use crate::constants;
 use crate::core::notify::{Refresh, announce};
 use crate::core::{CoreManager, handle::Handle, manager::RunningMode};
@@ -68,50 +68,40 @@ enum GeoProvider {
     ApiCo,
 }
 
-const GEO_PROVIDERS: [(&str, GeoProvider); 4] = [
-    ("https://api.ip.sb/geoip", GeoProvider::Sb),
+const GEO_PROVIDERS: [(&str, GeoProvider); 5] = [
+    ("https://api-ipv4.ip.sb/geoip", GeoProvider::Sb),
     ("https://ipwho.is/", GeoProvider::WhoIs),
     ("https://api.ipapi.is/", GeoProvider::ApiIs),
     ("https://ipapi.co/json", GeoProvider::ApiCo),
+    ("https://api.ip.sb/geoip", GeoProvider::Sb),
 ];
 
-fn str_at(v: &Value, keys: &[&str]) -> String {
-    let mut cur = v;
+fn json_at<'a>(mut cur: &'a Value, keys: &[&str]) -> Option<&'a Value> {
     for key in keys {
-        let Some(next) = cur.get(*key) else {
-            return String::new();
-        };
-        cur = next;
+        cur = cur.get(*key)?;
     }
-    cur.as_str().map_or_default(str::trim).to_owned()
+    Some(cur)
+}
+
+fn str_at(v: &Value, keys: &[&str]) -> String {
+    json_at(v, keys)
+        .and_then(Value::as_str)
+        .map_or_default(str::trim)
+        .to_owned()
 }
 
 fn f64_at(v: &Value, keys: &[&str]) -> f64 {
-    let mut cur = v;
-    for key in keys {
-        let Some(next) = cur.get(*key) else {
-            return 0.0;
-        };
-        cur = next;
-    }
-    cur.as_f64()
-        .or_else(|| cur.as_str().and_then(|s| s.parse::<f64>().ok()))
+    json_at(v, keys)
+        .and_then(|c| c.as_f64().or_else(|| c.as_str().and_then(|s| s.parse().ok())))
         .unwrap_or(0.0)
 }
 
 fn u32_at(v: &Value, keys: &[&str]) -> u32 {
-    let mut cur = v;
-    for key in keys {
-        let Some(next) = cur.get(*key) else {
-            return 0;
-        };
-        cur = next;
-    }
-    cur.as_u64()
-        .and_then(|n| u32::try_from(n).ok())
-        .or_else(|| {
-            cur.as_str()
-                .and_then(|s| s.trim_start_matches("AS").parse::<u32>().ok())
+    json_at(v, keys)
+        .and_then(|c| {
+            c.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .or_else(|| c.as_str().and_then(|s| s.trim_start_matches("AS").parse().ok()))
         })
         .unwrap_or(0)
 }
@@ -189,16 +179,53 @@ fn parse_geoip(provider: &GeoProvider, json: &Value) -> Option<IpInfoView> {
     })
 }
 
+async fn resolve_live_proxy() -> CmdResult<reqwest::Proxy> {
+    let port = MixedPort::effective().await;
+    let runtime = Config::runtime().await.latest_arc();
+    let cfg = runtime.config.as_ref();
+    let allow_lan = cfg
+        .and_then(|m| m.get("allow-lan"))
+        .and_then(serde_yaml_ng::Value::as_bool)
+        .unwrap_or(false);
+    let raw_bind = cfg
+        .and_then(|m| m.get("bind-address"))
+        .and_then(serde_yaml_ng::Value::as_str)
+        .map_or("", str::trim);
+    let inner = raw_bind.trim_matches(|c| c == '[' || c == ']');
+    let norm = inner.to_ascii_lowercase();
+    let is_ipv6 = norm.contains(':');
+    let is_v6_wild = is_ipv6 && norm.split(':').filter(|s| !s.is_empty()).all(|s| s == "0");
+    let is_wild = norm == "*" || norm == "0.0.0.0" || is_v6_wild;
+    let host = if !allow_lan || inner.is_empty() || is_wild || norm == "localhost" {
+        if allow_lan && is_v6_wild { "[::1]" } else { "127.0.0.1" }.to_owned()
+    } else if is_ipv6 {
+        format!("[{inner}]")
+    } else {
+        inner.to_owned()
+    };
+
+    let mut proxy = reqwest::Proxy::all(format!("http://{host}:{port}")).stringify_err()?;
+    if let Some((user, pass)) = cfg
+        .and_then(|m| m.get("authentication"))
+        .and_then(serde_yaml_ng::Value::as_sequence)
+        .and_then(|seq| seq.first())
+        .and_then(serde_yaml_ng::Value::as_str)
+        .and_then(|entry| entry.split_once(':'))
+    {
+        proxy = proxy.basic_auth(user, pass);
+    }
+    Ok(proxy)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_ip_info() -> CmdResult<IpInfoView> {
     let mut builder = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(5))
         .user_agent("clash-chain/1.0");
     if !matches!(*CoreManager::global().get_running_mode(), RunningMode::NotRunning) {
-        let port = Config::clash().await.latest_arc().get_mixed_port();
-        let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).stringify_err()?;
-        builder = builder.proxy(proxy);
+        builder = builder.proxy(resolve_live_proxy().await?);
     }
     let client = builder.build().stringify_err()?;
     let mut last_err = String::from("no GeoIP provider available");
