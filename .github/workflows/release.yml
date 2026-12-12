@@ -47,10 +47,10 @@ jobs:
 
           Fixed-exit chain-outbound proxy desktop client built with Tauri 2, Rust, and Mihomo.
 
-          - Multi-subscription read-only asset pool & fingerprint rebinding
+          - Multi-subscription read-only asset pool, fingerprint rebinding & Home/Tray custom proxy groups
           - Swimlane DAG chain workbench with Topology Groups, Priority/Custom/Auto routes, and collapsible packages
-          - Clean 3-layer deterministic routing pipeline (Mode 2A) with Fail-Closed hard locks and custom proxy groups
-          - Guard liveness & failover, L1 2-stage funnel scan, L2 daily probe budget ledger & Ranker, periodic RTT re-optimization, and L3 history priors
+          - Deterministic 2-tier routing pipeline with Fail-Closed locks, native rule-providers, subscription rule extraction, quick-add base rules & running process picker
+          - Parallel 4-slot probe pool, 5 route-selection upgrades, multi-wave failover rescue, L1 funnel scan, L2 daily budget & Ranker, periodic RTT re-optimization, and L3 history priors
 
           Downloads: https://github.com/${{ github.repository }}/releases/tag/$TAG
           EOF
