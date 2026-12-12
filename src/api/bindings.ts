@@ -259,6 +259,23 @@ export const commands = {
       boards,
       exits,
     }),
+  previewSubscriptionExtractedRules: (sourceId: string, limit: number | null) =>
+    __TAURI_INVOKE<SubscriptionRulesPreview_Serialize>(
+      'preview_subscription_extracted_rules',
+      { sourceId, limit },
+    ),
+  getRuleSetStatuses: () =>
+    __TAURI_INVOKE<{ [key in string]: RuleSetRuntimeStatus }>(
+      'get_rule_set_statuses',
+    ),
+  refreshRuleSet: (rulesetId: string) =>
+    __TAURI_INVOKE<RuleSetRuntimeStatus | null>('refresh_rule_set', {
+      rulesetId,
+    }),
+  listRunningProcesses: () =>
+    __TAURI_INVOKE<RunningProcessItem[]>('list_running_processes'),
+  pickProcessExecutable: () =>
+    __TAURI_INVOKE<string | null>('pick_process_executable'),
   getIpInfo: () => __TAURI_INVOKE<IpInfoView>('get_ip_info'),
   getRuntimeTrafficSnapshot: () =>
     __TAURI_INVOKE<RuntimeTrafficSnapshot>('get_runtime_traffic_snapshot'),
@@ -315,7 +332,7 @@ export type ChainSnapshotView =
 
 export type ChainSnapshotView_Deserialize = {
   workspace: ChainWorkspaceConfig_Deserialize
-  subscriptions: SubscriptionSummary[]
+  subscriptions: SubscriptionSummary_Deserialize[]
   activeExitIds: string[]
   telemetry: { [key in string]: ExitTelemetry_Deserialize }
   alerts: CompileAlert_Deserialize[]
@@ -326,7 +343,7 @@ export type ChainSnapshotView_Deserialize = {
 
 export type ChainSnapshotView_Serialize = {
   workspace: ChainWorkspaceConfig_Serialize
-  subscriptions: SubscriptionSummary[]
+  subscriptions: SubscriptionSummary_Serialize[]
   activeExitIds: string[]
   telemetry: { [key in string]: ExitTelemetry_Serialize }
   alerts: CompileAlert_Serialize[]
@@ -678,6 +695,45 @@ export type ExitTelemetry_Serialize = {
   activeTimeSlot: TimeSlot | null
   bottleneckHint: ExitBottleneckHint | null
   message: string | null
+}
+
+export type ExtractedRuleBucket =
+  | { kind: 'direct' }
+  | { kind: 'reject' }
+  | { kind: 'specializedGroup'; group_name: string }
+  | { kind: 'sourceNode'; fingerprint: string; display_name: string }
+  | { kind: 'genericMainGroup'; group_name: string }
+
+export type ExtractedRulesSummary =
+  | ExtractedRulesSummary_Serialize
+  | ExtractedRulesSummary_Deserialize
+
+export type ExtractedRulesSummary_Deserialize = {
+  directCount: number
+  rejectCount: number
+  specializedGroups: SpecializedGroupRuleSummary[]
+  sourceNodeCount: number
+  genericMainGroup?: string | null
+  genericProxyCount: number
+  skippedCount: number
+}
+
+export type ExtractedRulesSummary_Serialize = {
+  directCount: number
+  rejectCount: number
+  specializedGroups: SpecializedGroupRuleSummary[]
+  sourceNodeCount: number
+  genericMainGroup: string | null
+  genericProxyCount: number
+  skippedCount: number
+}
+
+export type ExtractedSubscriptionRule = {
+  ruleType: string
+  payload: string
+  noResolve: boolean
+  rawTarget: string
+  bucket: ExtractedRuleBucket
 }
 
 export type FailPolicy = 'fail_closed' | 'fail_open'
@@ -1045,6 +1101,8 @@ export type Layer2Engine_Deserialize = {
   cn_direct_rules?: string[] | null
   custom_direct?: string[]
   custom_reject?: string[]
+  rule_sets?: RuleSetConfig_Deserialize[]
+  subscription_policies?: SubscriptionRulePolicy_Deserialize[]
 }
 
 export type Layer2Engine_Serialize = {
@@ -1053,6 +1111,8 @@ export type Layer2Engine_Serialize = {
   cn_direct_rules: string[] | null
   custom_direct: string[]
   custom_reject: string[]
+  rule_sets: RuleSetConfig_Serialize[]
+  subscription_policies: SubscriptionRulePolicy_Serialize[]
 }
 
 export type ListenerProbe = {
@@ -1218,6 +1278,7 @@ export type NoticeStatus =
 
 export type OutboundTarget =
   | { kind: 'chainExit'; exit_id: string }
+  | { kind: 'customGroup'; group_id: string }
   | { kind: 'regularNode'; node: NodeRef }
   | { kind: 'direct' }
 
@@ -1705,7 +1766,48 @@ export type RelaySourceItem_Serialize =
 
 export type RelayTierMode = 'unified' | 'split2_tier'
 
+export type RoutineRuleTarget =
+  | { kind: 'direct' }
+  | { kind: 'reject' }
+  | { kind: 'defaultOutbound' }
+  | { kind: 'regularNode'; node: NodeRef }
+  | { kind: 'customGroup'; group_id: string }
+  | { kind: 'sourceGroup'; source_id: string; group_name: string }
+
 export type RoutingMode = 'rule' | 'global'
+
+export type RuleSetBehavior = 'domain' | 'ipcidr' | 'classical'
+
+export type RuleSetConfig = RuleSetConfig_Serialize | RuleSetConfig_Deserialize
+
+export type RuleSetConfig_Deserialize = {
+  id: string
+  name: string
+  enabled: boolean
+  url: string
+  behavior?: RuleSetBehavior
+  format?: RuleSetFormat
+  target?: RoutineRuleTarget
+  interval?: number
+}
+
+export type RuleSetConfig_Serialize = {
+  id: string
+  name: string
+  enabled: boolean
+  url: string
+  behavior: RuleSetBehavior
+  format: RuleSetFormat
+  target: RoutineRuleTarget
+  interval: number
+}
+
+export type RuleSetFormat = 'mrs' | 'yaml' | 'text'
+
+export type RuleSetRuntimeStatus = {
+  ruleCount: number
+  updatedAt: string
+}
 
 export type RunStateView = RunStateView_Serialize | RunStateView_Deserialize
 
@@ -1736,6 +1838,12 @@ export type RunStateView_Serialize = {
 }
 
 export type RunningMode = 'Service' | 'Sidecar' | 'NotRunning'
+
+export type RunningProcessItem = {
+  name: string
+  path: string
+  hasActiveConnection: boolean
+}
 
 export type RuntimeLogs = { [key in string]: [string, string][] }
 
@@ -1810,11 +1918,88 @@ export type SidecarFailureSnapshot_Serialize = {
   detail: string | null
 }
 
-export type SubscriptionSummary = {
+export type SpecializedGroupRuleSummary = {
+  groupName: string
+  ruleCount: number
+}
+
+export type SubGroupRulePolicy =
+  | SubGroupRulePolicy_Serialize
+  | SubGroupRulePolicy_Deserialize
+
+export type SubGroupRulePolicy_Deserialize = {
+  groupName: string
+  enabled: boolean
+  target?: RoutineRuleTarget
+}
+
+export type SubGroupRulePolicy_Serialize = {
+  groupName: string
+  enabled: boolean
+  target: RoutineRuleTarget
+}
+
+export type SubscriptionRulePolicy =
+  | SubscriptionRulePolicy_Serialize
+  | SubscriptionRulePolicy_Deserialize
+
+export type SubscriptionRulePolicy_Deserialize = {
+  sourceId: string
+  enabled: boolean
+  enableDirect?: boolean
+  enableReject?: boolean
+  specializedGroups?: SubGroupRulePolicy_Deserialize[]
+  genericMainEnabled?: boolean
+  genericMainTarget?: RoutineRuleTarget
+}
+
+export type SubscriptionRulePolicy_Serialize = {
+  sourceId: string
+  enabled: boolean
+  enableDirect: boolean
+  enableReject: boolean
+  specializedGroups: SubGroupRulePolicy_Serialize[]
+  genericMainEnabled: boolean
+  genericMainTarget: RoutineRuleTarget
+}
+
+export type SubscriptionRulesPreview =
+  | SubscriptionRulesPreview_Serialize
+  | SubscriptionRulesPreview_Deserialize
+
+export type SubscriptionRulesPreview_Deserialize = {
+  sourceId: string
+  summary: ExtractedRulesSummary_Deserialize
+  items: ExtractedSubscriptionRule[]
+  truncated: boolean
+}
+
+export type SubscriptionRulesPreview_Serialize = {
+  sourceId: string
+  summary: ExtractedRulesSummary_Serialize
+  items: ExtractedSubscriptionRule[]
+  truncated: boolean
+}
+
+export type SubscriptionSummary =
+  | SubscriptionSummary_Serialize
+  | SubscriptionSummary_Deserialize
+
+export type SubscriptionSummary_Deserialize = {
   sourceId: string
   label: string
   nodes: NodeRef[]
   groups: GroupCapsuleSummary[]
+  extractedRules?: ExtractedRulesSummary_Deserialize
+  warnings: string[]
+}
+
+export type SubscriptionSummary_Serialize = {
+  sourceId: string
+  label: string
+  nodes: NodeRef[]
+  groups: GroupCapsuleSummary[]
+  extractedRules: ExtractedRulesSummary_Serialize
   warnings: string[]
 }
 

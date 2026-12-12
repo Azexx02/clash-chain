@@ -66,6 +66,15 @@ const SUBS: SubscriptionSummary[] = [
     label: 'SubHK',
     nodes: [N_TRAFFIC, N_HK_1, N_HK_2],
     groups: [],
+    extractedRules: {
+      directCount: 0,
+      rejectCount: 0,
+      specializedGroups: [],
+      sourceNodeCount: 0,
+      genericMainGroup: null,
+      genericProxyCount: 0,
+      skippedCount: 0,
+    },
     warnings: [],
   },
 ]

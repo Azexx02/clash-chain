@@ -35,12 +35,23 @@ const NODE_A: NodeRef = {
   entryDomain: 'hk1.example.com',
 }
 
+const NO_RULES = {
+  directCount: 0,
+  rejectCount: 0,
+  specializedGroups: [],
+  sourceNodeCount: 0,
+  genericMainGroup: null,
+  genericProxyCount: 0,
+  skippedCount: 0,
+}
+
 const BASE_SUBS: SubscriptionSummary[] = [
   {
     sourceId: 'sub_hk',
     label: 'SubHK',
     nodes: [NODE_A],
     groups: [],
+    extractedRules: NO_RULES,
     warnings: [],
   },
 ]
@@ -130,6 +141,7 @@ describe('per-segment active coloring and duplicate-fingerprint guards', () => {
         label: 'Mirror',
         nodes: [mirrorA, itemExitDup.node],
         groups: [],
+        extractedRules: NO_RULES,
         warnings: [],
       },
     ]
@@ -180,6 +192,7 @@ describe('per-segment active coloring and duplicate-fingerprint guards', () => {
         label: 'MixPkg',
         nodes: [nodeB, nodeC, nodeD, nodeE],
         groups: [],
+        extractedRules: NO_RULES,
         warnings: [],
       },
     ]

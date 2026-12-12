@@ -30,11 +30,20 @@ import {
   type RelayPoolConfig_Serialize,
   type RelaySourceItem_Serialize,
   type RelayTierMode,
+  type RoutineRuleTarget,
   type RoutingMode,
+  type RuleSetBehavior,
+  type RuleSetConfig_Serialize,
+  type RuleSetFormat,
+  type RuleSetRuntimeStatus,
+  type RunningProcessItem,
   type ScanProgress,
   type ScanStage,
   type ServicePackId,
-  type SubscriptionSummary,
+  type SubGroupRulePolicy_Serialize,
+  type SubscriptionRulePolicy_Serialize,
+  type SubscriptionRulesPreview_Serialize,
+  type SubscriptionSummary_Serialize,
   type WorkbenchBoard_Serialize,
   commands,
 } from '@/api/bindings'
@@ -56,6 +65,11 @@ export type PathScanEntry = PathScanEntry_Serialize
 export type ProbeSettings = ProbeSettings_Serialize
 export type RelayPoolConfig = RelayPoolConfig_Serialize
 export type RelaySourceItem = RelaySourceItem_Serialize
+export type RuleSetConfig = RuleSetConfig_Serialize
+export type SubGroupRulePolicy = SubGroupRulePolicy_Serialize
+export type SubscriptionRulePolicy = SubscriptionRulePolicy_Serialize
+export type SubscriptionRulesPreview = SubscriptionRulesPreview_Serialize
+export type SubscriptionSummary = SubscriptionSummary_Serialize
 export type WorkbenchBoard = WorkbenchBoard_Serialize
 
 export type GraphEndpoint = GraphEndpoint_Serialize
@@ -75,11 +89,15 @@ export type {
   OutboundTarget,
   PathOrigin,
   RelayTierMode,
+  RoutineRuleTarget,
   RoutingMode,
+  RuleSetBehavior,
+  RuleSetFormat,
+  RuleSetRuntimeStatus,
+  RunningProcessItem,
   ScanProgress,
   ScanStage,
   ServicePackId,
-  SubscriptionSummary,
 }
 
 export function fetchChainSnapshot(): Promise<ChainSnapshot> {
@@ -179,4 +197,33 @@ export function saveCustomProxyGroups(
   groups: CustomProxyGroup[],
 ): Promise<ChainSnapshot> {
   return invokeSafe(() => commands.saveCustomProxyGroups(groups))
+}
+
+export function previewSubscriptionExtractedRules(
+  sourceId: string,
+  limit?: number,
+): Promise<SubscriptionRulesPreview> {
+  return invokeSafe(() =>
+    commands.previewSubscriptionExtractedRules(sourceId, limit ?? null),
+  )
+}
+
+export function getRuleSetStatuses(): Promise<
+  Record<string, RuleSetRuntimeStatus>
+> {
+  return invokeSafe(() => commands.getRuleSetStatuses())
+}
+
+export function refreshRuleSet(
+  rulesetId: string,
+): Promise<RuleSetRuntimeStatus | null> {
+  return invokeSafe(() => commands.refreshRuleSet(rulesetId))
+}
+
+export function listRunningProcesses(): Promise<RunningProcessItem[]> {
+  return invokeSafe(() => commands.listRunningProcesses())
+}
+
+export function pickProcessExecutable(): Promise<string | null> {
+  return invokeSafe(() => commands.pickProcessExecutable())
 }

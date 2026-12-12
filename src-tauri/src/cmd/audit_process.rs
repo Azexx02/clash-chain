@@ -31,7 +31,8 @@ pub(super) fn resolve_connection_process(
     conn: &Connection,
     index: &mut Option<OsSocketProcessIndex>,
 ) -> ResolvedProcess {
-    if conn.metadata.inbound_name == "_co_probe_in" {
+    let in_name = conn.metadata.inbound_name.as_str();
+    if in_name == "_co_probe_in" || in_name.starts_with("_co_probe_in_") {
         return ResolvedProcess {
             name: String::new(),
             path: String::new(),
@@ -244,7 +245,7 @@ fn parse_table_rows<Row>(table: &[u32]) -> &[Row] {
 }
 
 #[cfg(windows)]
-fn snapshot_process_names() -> HashMap<u32, String> {
+pub(super) fn snapshot_process_names() -> HashMap<u32, String> {
     use std::mem::size_of;
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -278,7 +279,7 @@ fn snapshot_process_names() -> HashMap<u32, String> {
 }
 
 #[cfg(windows)]
-fn query_process_image_path(pid: u32) -> String {
+pub(super) fn query_process_image_path(pid: u32) -> String {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -312,6 +313,13 @@ mod tests {
         probe_conn.metadata.inbound_name = "_co_probe_in".to_owned();
         let mut idx = None;
         assert_eq!(resolve_connection_process(&probe_conn, &mut idx).source, "chain_probe");
+
+        let mut probe_slot_conn = Connection::default();
+        probe_slot_conn.metadata.inbound_name = "_co_probe_in_2".to_owned();
+        assert_eq!(
+            resolve_connection_process(&probe_slot_conn, &mut idx).source,
+            "chain_probe"
+        );
 
         let inner_conn = Connection {
             metadata: ConnectionMetaData {

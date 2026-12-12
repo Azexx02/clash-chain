@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { buildClaimTargetOptions } from '@/features/routing/claimTargetHelpers'
+import { ProcessPicker } from '@/features/routing/ProcessPicker'
 import { useT } from '@/locales/messages'
 
 type MatchKind = ClaimMatch['type']
@@ -185,7 +186,10 @@ export function ClaimFormDialog({
               </span>
               <Select
                 value={matchKind}
-                onValueChange={(v) => setMatchKind(v as MatchKind)}
+                onValueChange={(v) => {
+                  setMatchKind(v as MatchKind)
+                  setMatchValue('')
+                }}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -205,7 +209,9 @@ export function ClaimFormDialog({
               <span className="font-medium text-foreground">
                 {matchKind === 'servicePack'
                   ? t.claimSelectPackLabel
-                  : t.claimMatchValueLabel}
+                  : matchKind === 'process'
+                    ? t.claimSelectProcessLabel
+                    : t.claimMatchValueLabel}
               </span>
               {matchKind === 'servicePack' ? (
                 <Select
@@ -223,16 +229,18 @@ export function ClaimFormDialog({
                     ))}
                   </SelectContent>
                 </Select>
+              ) : matchKind === 'process' ? (
+                <ProcessPicker
+                  value={matchValue}
+                  onChange={setMatchValue}
+                  align="right"
+                />
               ) : (
                 <Input
                   value={matchValue}
                   onChange={(e) => setMatchValue(e.target.value)}
                   placeholder={
-                    matchKind === 'process'
-                      ? 'codex.exe / curl'
-                      : matchKind === 'ip'
-                        ? '10.20.0.0/16'
-                        : 'api.openai.com'
+                    matchKind === 'ip' ? '10.20.0.0/16' : 'api.openai.com'
                   }
                 />
               )}

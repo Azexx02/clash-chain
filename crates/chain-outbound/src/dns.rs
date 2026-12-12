@@ -129,7 +129,12 @@ pub fn overlay_compiled_mapping(base: &mut Mapping, compiled: &Mapping, preserve
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|entry| entry.get("name").and_then(Value::as_str) != Some("_co_probe_in"))
+        .filter(|entry| {
+            entry
+                .get("name")
+                .and_then(Value::as_str)
+                .is_none_or(|name| name != "_co_probe_in" && !name.starts_with("_co_probe_in_"))
+        })
         .collect();
     if let Some(Value::Sequence(probe_listeners)) = compiled.get("listeners") {
         listeners.extend(probe_listeners.iter().cloned());

@@ -2,15 +2,14 @@ use crate::core::chain_gateway::{TauriMihomoGateway, read_workspace_from_disk};
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
 use chain_outbound::{
-    ChainError, CustomProxyGroup, ExitGuardEngine, ExitIpCheckResult, ManualScanReport, ProbeSettings, SystemClock,
-    ThroughputSample,
+    CompiledRuleIndex, CustomProxyGroup, ExitGuardEngine, ExitIpCheckResult, ManualScanReport, OutboundTarget,
+    ProbeSettings, SubscriptionRulesPreview, SystemClock, preview_extracted_rules,
 };
 use clash_verge_logging::{Type, logging};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
@@ -129,6 +128,13 @@ impl ChainRuntimeService {
 
     pub async fn save_custom_proxy_groups(&self, groups: Vec<CustomProxyGroup>) -> anyhow::Result<ChainSnapshotView> {
         self.mutate_workspace(|ws| {
+            let valid_ids: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
+            if matches!(&ws.routing.default_outbound, OutboundTarget::CustomGroup { group_id } if !valid_ids.contains(group_id.as_str())) {
+                ws.routing.default_outbound = OutboundTarget::Direct;
+            }
+            if matches!(&ws.routing.global_outbound, OutboundTarget::CustomGroup { group_id } if !valid_ids.contains(group_id.as_str())) {
+                ws.routing.global_outbound = OutboundTarget::Direct;
+            }
             ws.custom_groups = groups;
             Ok(())
         })
@@ -146,66 +152,46 @@ impl ChainRuntimeService {
     pub async fn verify_exit_ip(&self, exit_id: &str) -> anyhow::Result<ExitIpCheckResult> {
         Ok(self.guard.verify_exit_ip(exit_id).await?)
     }
-}
 
-pub(crate) async fn stream_throughput_sample(
-    probe_port: u16,
-    path_obj: &str,
-    url: &str,
-    duration_ms: u64,
-    max_bytes: usize,
-) -> Result<ThroughputSample, ChainError> {
-    let proxy_url = format!("http://127.0.0.1:{probe_port}");
-    let proxy = reqwest::Proxy::all(&proxy_url).map_err(|err| ChainError::IpProbe {
-        detail: format!("invalid loopback probe proxy '{proxy_url}': {err}"),
-    })?;
-    let total_timeout = Duration::from_millis(duration_ms.saturating_add(5_000));
-    let client = reqwest::Client::builder()
-        .proxy(proxy)
-        .timeout(total_timeout)
-        .build()
-        .map_err(|err| ChainError::IpProbe {
-            detail: format!("failed to build throughput probe client: {err}"),
-        })?;
-
-    let req_start = Instant::now();
-    let mut response = client.get(url).send().await.map_err(|err| ChainError::IpProbe {
-        detail: format!("throughput request via '{path_obj}' failed: {err}"),
-    })?;
-    if !response.status().is_success() {
-        return Err(ChainError::IpProbe {
-            detail: format!("throughput probe returned HTTP {}", response.status()),
-        });
+    pub async fn delete_exit(&self, exit_id: &str) -> anyhow::Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            let before = ws.chain_exits.len();
+            ws.chain_exits.retain(|e| e.id != exit_id);
+            if ws.chain_exits.len() == before {
+                anyhow::bail!("chain exit '{exit_id}' not found");
+            }
+            if matches!(&ws.routing.default_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
+                ws.routing.default_outbound = OutboundTarget::Direct;
+            }
+            if matches!(&ws.routing.global_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
+                ws.routing.global_outbound = OutboundTarget::Direct;
+            }
+            Ok(())
+        })
+        .await
     }
 
-    let window = Duration::from_millis(duration_ms.max(200));
-    let mut first_chunk_at: Option<Instant> = None;
-    let mut bytes_transferred = 0u64;
-
-    while let Some(chunk) = response.chunk().await.map_err(|err| ChainError::IpProbe {
-        detail: format!("reading throughput stream failed: {err}"),
-    })? {
-        if chunk.is_empty() {
-            continue;
-        }
-        let body_start = *first_chunk_at.get_or_insert_with(Instant::now);
-        bytes_transferred = bytes_transferred.saturating_add(chunk.len() as u64);
-        if bytes_transferred >= max_bytes as u64 || body_start.elapsed() >= window {
-            break;
-        }
+    pub(crate) async fn last_rule_index(&self) -> Option<CompiledRuleIndex> {
+        self.last_compilation
+            .read()
+            .await
+            .as_ref()
+            .map(|c| c.rule_index.clone())
     }
 
-    let ttfb_ms = first_chunk_at.map_or_else(
-        || u32::try_from(req_start.elapsed().as_millis()).unwrap_or(u32::MAX),
-        |ts| u32::try_from(ts.duration_since(req_start).as_millis()).unwrap_or(u32::MAX),
-    );
-    let transfer_ms_u128 = first_chunk_at.map_or(1, |ts| ts.elapsed().as_millis().max(1));
-    let kbps_u128 = u128::from(bytes_transferred).saturating_mul(8) / transfer_ms_u128;
-
-    Ok(ThroughputSample {
-        ttfb_ms,
-        throughput_kbps: u32::try_from(kbps_u128).unwrap_or(u32::MAX),
-        bytes_transferred,
-        elapsed_ms: u32::try_from(req_start.elapsed().as_millis()).unwrap_or(u32::MAX),
-    })
+    pub(crate) async fn preview_subscription_rules(
+        &self,
+        source_id: &str,
+        limit: Option<u32>,
+    ) -> Result<SubscriptionRulesPreview, String> {
+        let sub = self
+            .asset_pool
+            .read()
+            .await
+            .subscription(source_id)
+            .cloned()
+            .ok_or_else(|| format!("subscription '{source_id}' not found"))?;
+        let max_rules = limit.map_or(200, |v| usize::try_from(v).unwrap_or(200).clamp(1, 500));
+        Ok(preview_extracted_rules(&sub, max_rules))
+    }
 }

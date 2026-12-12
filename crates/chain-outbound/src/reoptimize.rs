@@ -5,14 +5,9 @@ use crate::guard::ExitGuardEngine;
 use crate::pool_slots::is_loopback_path;
 use crate::supervisor::{ExitGuardState, apply_active_path_meta, is_manual_degraded, is_path_broken, running_state};
 use crate::telemetry::{ExitRuntimeState, FreezeReason, PathOrigin};
-use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-const REOPT_CONCURRENCY: usize = 16;
-const REOPT_TIMEOUT_MS: u32 = 2_000;
+const REOPT_TIMEOUT_MS: u32 = 1_800;
 const REOPT_TWO_HOP_PENALTY_MS: u32 = 15;
 const REOPT_MIN_GAIN_MS: u32 = 20;
 const REOPT_MIN_IMPROVE_PCT: u32 = 20;
@@ -43,9 +38,17 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             .first()
             .cloned()
             .unwrap_or_else(|| "https://cp.cloudflare.com/generate_204".to_owned());
-        let Some(rtt_map) = probe_candidates(Arc::clone(&self.gateway), &candidates, &target_url, cancel).await else {
+        let Some(rtt_map) = self
+            .probe_reopt_clustered(&candidates, current_idx, &target_url, cancel)
+            .await
+        else {
             return Ok(false);
         };
+        for (idx, path) in &candidates {
+            if let Some(&rtt) = rtt_map.get(idx) {
+                self.cache_recent_rtt(exit_id, &path.obj_name, rtt).await;
+            }
+        }
 
         let current_score = rtt_map
             .get(&current_idx)
@@ -101,6 +104,8 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         else {
             return Ok(false);
         };
+        self.cache_recent_rtt(exit_id, &winner_path.obj_name, confirmed_rtt)
+            .await;
         let confirmed_score = scored_rtt(confirmed_rtt, winner_path.hops.len());
         if !qualifies_rtt_switch(
             winner_idx,
@@ -114,16 +119,23 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
         }
 
         if let Some(baseline) = baseline_ip {
-            let Ok(observed) = self
-                .gateway
-                .fetch_exit_ip(&winner_path.obj_name, &probe.ip_echo_url)
-                .await
-            else {
-                return Ok(false);
+            let observed = if let Some(cached) = self.cached_verified_ip(exit_id, &winner_path.obj_name).await {
+                cached
+            } else {
+                let Ok(fetched) = self
+                    .gateway
+                    .fetch_exit_ip(&winner_path.obj_name, &probe.ip_echo_url)
+                    .await
+                else {
+                    return Ok(false);
+                };
+                self.cache_verified_ip(exit_id, &winner_path.obj_name, &fetched).await;
+                fetched
             };
-            let mut state = lock.lock().await;
-            state.telemetry.observed_exit_ip = Some(observed.clone());
             if observed != baseline {
+                self.invalidate_exit_ip_cache(exit_id).await;
+                let mut state = lock.lock().await;
+                state.telemetry.observed_exit_ip = Some(observed.clone());
                 state.telemetry.state = ExitRuntimeState::Frozen {
                     reason: FreezeReason::IpDrift {
                         baseline_ip: baseline,
@@ -135,6 +147,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                 self.bump_revision();
                 return Ok(false);
             }
+            lock.lock().await.telemetry.observed_exit_ip = Some(observed);
         }
 
         self.gateway
@@ -184,12 +197,12 @@ fn prepare_reopt_candidates(state: &ExitGuardState, now: u64) -> Option<ReoptPre
         return None;
     }
     let current_idx = state.active_path_idx;
-    let has_healthy_manual_backup = state
+    let has_manual_bk = state
         .info
         .paths
         .iter()
         .any(|p| p.origin == PathOrigin::ManualBackup && !is_path_broken(state, p, now));
-    let manual_backup_tier = active.origin == PathOrigin::ManualBackup || has_healthy_manual_backup;
+    let manual_tier = active.origin == PathOrigin::ManualBackup || has_manual_bk;
 
     let raw: Vec<(usize, CompiledPath)> = state
         .info
@@ -197,7 +210,7 @@ fn prepare_reopt_candidates(state: &ExitGuardState, now: u64) -> Option<ReoptPre
         .iter()
         .enumerate()
         .filter(|(idx, p)| {
-            let in_tier = if manual_backup_tier {
+            let in_tier = if manual_tier {
                 p.origin == PathOrigin::ManualBackup
             } else {
                 matches!(
@@ -254,53 +267,7 @@ fn qualifies_rtt_switch(
     {
         return true;
     }
-    let Some(cur) = current_score else {
-        return true;
-    };
+    let Some(cur) = current_score else { return true };
     best_score.saturating_add(REOPT_MIN_GAIN_MS) <= cur
         && u64::from(best_score) * 100 <= u64::from(cur) * u64::from(100 - REOPT_MIN_IMPROVE_PCT)
-}
-
-async fn probe_candidates<G: MihomoGateway + 'static>(
-    gateway: Arc<G>,
-    candidates: &[(usize, CompiledPath)],
-    target_url: &str,
-    cancel: &CancellationToken,
-) -> Option<HashMap<usize, u32>> {
-    let sem = Arc::new(Semaphore::new(REOPT_CONCURRENCY));
-    let url = target_url.to_owned();
-    let mut set = JoinSet::new();
-    for (idx, path) in candidates {
-        let gw = Arc::clone(&gateway);
-        let permit_sem = Arc::clone(&sem);
-        let target = url.clone();
-        let obj_name = path.obj_name.clone();
-        let path_idx = *idx;
-        set.spawn(async move {
-            let Ok(_permit) = permit_sem.acquire_owned().await else {
-                return (path_idx, None);
-            };
-            let rtt = gw.delay_proxy(&obj_name, &target, REOPT_TIMEOUT_MS).await.ok();
-            (path_idx, rtt)
-        });
-    }
-
-    let mut out = HashMap::new();
-    loop {
-        let joined = tokio::select! {
-            biased;
-            () = cancel.cancelled() => {
-                set.abort_all();
-                return None;
-            }
-            res = set.join_next() => res,
-        };
-        let Some(res) = joined else {
-            break;
-        };
-        if let Ok((idx, Some(rtt))) = res {
-            out.insert(idx, rtt);
-        }
-    }
-    Some(out)
 }

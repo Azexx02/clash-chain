@@ -1,5 +1,5 @@
 use crate::config::IProfiles;
-use crate::core::chain_scan::stream_throughput_sample;
+use crate::core::chain_probe_pool::ProbeSlotPool;
 use crate::core::handle::Handle;
 use crate::utils::dirs;
 use anyhow::{Context as _, Result};
@@ -9,27 +9,23 @@ use chain_outbound::{
 };
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig as _};
 use serde_yaml_ng::{Mapping, Value};
-use std::net::{IpAddr, TcpListener};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 use tokio::fs;
-use tokio::sync::Mutex;
 
 const CHAIN_CONFIG_FILE: &str = "chain_outbound.yaml";
-const DEFAULT_PROBE_PORT: u16 = 17899;
-const IP_CHECK_TIMEOUT_SECS: u64 = 8;
 
 pub struct TauriMihomoGateway {
-    probe_port: u16,
-    probe_lock: Mutex<()>,
+    probe_pool: Arc<ProbeSlotPool>,
 }
 
 impl TauriMihomoGateway {
     #[must_use]
-    pub const fn new(probe_port: u16) -> Self {
+    pub fn new(probe_ports: &[u16]) -> Self {
         Self {
-            probe_port,
-            probe_lock: Mutex::const_new(()),
+            probe_pool: Arc::new(ProbeSlotPool::new(probe_ports)),
         }
     }
 }
@@ -76,48 +72,7 @@ impl MihomoGateway for TauriMihomoGateway {
     }
 
     async fn fetch_exit_ip(&self, path_obj: &str, ip_echo_url: &str) -> Result<String, ChainError> {
-        let _guard = self.probe_lock.lock().await;
-        Handle::mihomo()
-            .select_node_for_group("_co.probe_sel", path_obj)
-            .await
-            .map_err(|err| ChainError::IpProbe {
-                detail: format!("failed to point _co.probe_sel at '{path_obj}': {err}"),
-            })?;
-
-        let proxy_url = format!("http://127.0.0.1:{}", self.probe_port);
-        let proxy = reqwest::Proxy::all(&proxy_url).map_err(|err| ChainError::IpProbe {
-            detail: format!("invalid loopback probe proxy '{proxy_url}': {err}"),
-        })?;
-        let client = reqwest::Client::builder()
-            .proxy(proxy)
-            .timeout(Duration::from_secs(IP_CHECK_TIMEOUT_SECS))
-            .build()
-            .map_err(|err| ChainError::IpProbe {
-                detail: format!("failed to build probe HTTP client: {err}"),
-            })?;
-
-        let response = client
-            .get(ip_echo_url)
-            .send()
-            .await
-            .map_err(|err| ChainError::IpProbe {
-                detail: format!("request to '{ip_echo_url}' via '{path_obj}' failed: {err}"),
-            })?;
-        if !response.status().is_success() {
-            return Err(ChainError::IpProbe {
-                detail: format!("IP echo endpoint returned HTTP {}", response.status()),
-            });
-        }
-        let body = response.text().await.map_err(|err| ChainError::IpProbe {
-            detail: format!("failed to read IP echo body: {err}"),
-        })?;
-        let ip_text = body.trim().to_owned();
-        if ip_text.parse::<IpAddr>().is_err() {
-            return Err(ChainError::IpProbe {
-                detail: format!("IP echo endpoint returned non-IP payload: '{ip_text}'"),
-            });
-        }
-        Ok(ip_text)
+        self.probe_pool.fetch_exit_ip(path_obj, ip_echo_url).await
     }
 
     async fn measure_throughput(
@@ -127,14 +82,22 @@ impl MihomoGateway for TauriMihomoGateway {
         duration_ms: u64,
         max_bytes: usize,
     ) -> Result<ThroughputSample, ChainError> {
-        let _guard = self.probe_lock.lock().await;
-        Handle::mihomo()
-            .select_node_for_group("_co.probe_sel", path_obj)
+        self.probe_pool
+            .measure_throughput_guided(path_obj, url, duration_ms, max_bytes, Arc::new(AtomicU32::new(0)))
             .await
-            .map_err(|err| ChainError::IpProbe {
-                detail: format!("failed to point _co.probe_sel at '{path_obj}': {err}"),
-            })?;
-        stream_throughput_sample(self.probe_port, path_obj, url, duration_ms, max_bytes).await
+    }
+
+    async fn measure_throughput_guided(
+        &self,
+        path_obj: &str,
+        url: &str,
+        duration_ms: u64,
+        max_bytes: usize,
+        leader_kbps: Arc<AtomicU32>,
+    ) -> Result<ThroughputSample, ChainError> {
+        self.probe_pool
+            .measure_throughput_guided(path_obj, url, duration_ms, max_bytes, leader_kbps)
+            .await
     }
 
     async fn is_network_online(&self) -> bool {
@@ -224,15 +187,6 @@ pub(crate) async fn persist_clash_mode_setting(mode_str: &str) {
             "Failed to persist clash mode: {err:#}"
         );
     }
-}
-
-pub(crate) fn allocate_probe_port() -> u16 {
-    if let Ok(listener) = TcpListener::bind(("127.0.0.1", DEFAULT_PROBE_PORT)) {
-        return listener.local_addr().map_or(DEFAULT_PROBE_PORT, |addr| addr.port());
-    }
-    TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|l| l.local_addr())
-        .map_or(DEFAULT_PROBE_PORT, |addr| addr.port())
 }
 
 pub(crate) fn workspace_path() -> Result<PathBuf> {

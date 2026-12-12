@@ -198,6 +198,11 @@ export function RoutingFeature() {
           <BuiltinLayer2Editor
             key={JSON.stringify(routing.layer2Engine)}
             engine={routing.layer2Engine}
+            chainExits={chainExits}
+            customGroups={customGroups}
+            subscriptions={subscriptions}
+            excludedSet={excludedSet}
+            regularNodes={regularNodes}
             saving={saving}
             onSave={handleSaveLayer2}
           />

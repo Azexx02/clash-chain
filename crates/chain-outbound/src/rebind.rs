@@ -2,7 +2,7 @@ use crate::asset::AssetPool;
 use crate::error::ChainError;
 use crate::model::{
     ChainWorkspaceConfig, ClaimTarget, GraphEndpoint, Layer2Engine, ManualPathSpec, NodeRef, OutboundTarget,
-    RelaySourceItem,
+    RelaySourceItem, RoutineRuleTarget,
 };
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::Value;
@@ -109,6 +109,26 @@ pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) 
     for claim in &mut workspace.routing.layer1_claims {
         if let ClaimTarget::RegularNode { node } = &mut claim.target {
             rebind_node_ref(node, pool, &mut alerts, None, &claim.id);
+        }
+    }
+    let Layer2Engine::Builtin {
+        rule_sets,
+        subscription_policies,
+        ..
+    } = &mut workspace.routing.layer2_engine;
+    for rs in rule_sets {
+        if let RoutineRuleTarget::RegularNode { node } = &mut rs.target {
+            rebind_node_ref(node, pool, &mut alerts, None, &rs.name);
+        }
+    }
+    for policy in subscription_policies {
+        for sg in &mut policy.specialized_groups {
+            if let RoutineRuleTarget::RegularNode { node } = &mut sg.target {
+                rebind_node_ref(node, pool, &mut alerts, None, &sg.group_name);
+            }
+        }
+        if let RoutineRuleTarget::RegularNode { node } = &mut policy.generic_main_target {
+            rebind_node_ref(node, pool, &mut alerts, None, "generic_main_target");
         }
     }
     if let OutboundTarget::RegularNode { node } = &mut workspace.routing.default_outbound {

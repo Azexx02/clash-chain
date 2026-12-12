@@ -37,58 +37,57 @@ import {
   resolvePackageMembers,
 } from '@/features/chain-workbench/swimlaneItems'
 
-const NODE_EXIT: NodeRef = {
-  sourceId: 'sub_us',
-  fingerprint: 'fp_us_exit_01',
-  displayName: 'US-Static-01',
-  entryDomain: 'us-exit.example.com',
-}
-const NODE_EXIT_2: NodeRef = {
-  sourceId: 'sub_jp',
-  fingerprint: 'fp_jp_exit_02',
-  displayName: 'JP-Home-02',
-  entryDomain: 'jp-exit.example.com',
-}
-const NODE_T1: NodeRef = {
-  sourceId: 'sub_hk',
-  fingerprint: 'fp_hk_relay_01',
-  displayName: 'HK-BGP-01',
-  entryDomain: 'hk1.relay.example.com',
-}
-const NODE_T2: NodeRef = {
-  sourceId: 'sub_sg',
-  fingerprint: 'fp_sg_relay_02',
-  displayName: 'SG-Transit-02',
-  entryDomain: 'sg2.relay.example.com',
-}
-const NODE_SAME_SUB_2: NodeRef = {
-  sourceId: 'sub_hk',
-  fingerprint: 'fp_hk_relay_02',
-  displayName: 'HK-BGP-02',
-  entryDomain: 'hk2.relay.example.com',
+const mkNode = (src: string, id: string): NodeRef => ({
+  sourceId: src,
+  fingerprint: `fp_${id}`,
+  displayName: id,
+  entryDomain: `${id}.example.com`,
+})
+
+const NODE_EXIT = mkNode('sub_us', 'US-Static-01')
+const NODE_EXIT_2 = mkNode('sub_jp', 'JP-Home-02')
+const NODE_T1 = mkNode('sub_hk', 'HK-BGP-01')
+const NODE_T2 = mkNode('sub_sg', 'SG-Transit-02')
+const NODE_SAME_SUB_2 = mkNode('sub_hk', 'HK-BGP-02')
+
+function mkSub(
+  sourceId: string,
+  label: string,
+  nodes: NodeRef[],
+  groups: SubscriptionSummary['groups'] = [],
+): SubscriptionSummary {
+  return {
+    sourceId,
+    label,
+    nodes,
+    groups,
+    extractedRules: {
+      directCount: 0,
+      rejectCount: 0,
+      specializedGroups: [],
+      sourceNodeCount: 0,
+      genericMainGroup: null,
+      genericProxyCount: 0,
+      skippedCount: 0,
+    },
+    warnings: [],
+  }
 }
 
 const SUBS: SubscriptionSummary[] = [
-  {
-    sourceId: 'sub_hk',
-    label: 'HK Pool',
-    nodes: [NODE_T1, NODE_SAME_SUB_2],
-    groups: [
+  mkSub(
+    'sub_hk',
+    'HK Pool',
+    [NODE_T1, NODE_SAME_SUB_2],
+    [
       {
         sourceId: 'sub_hk',
         groupName: 'HK-Group',
         memberFingerprints: [NODE_T1.fingerprint, NODE_SAME_SUB_2.fingerprint],
       },
     ],
-    warnings: [],
-  },
-  {
-    sourceId: 'sub_sg',
-    label: 'SG Pool',
-    nodes: [NODE_T2],
-    groups: [],
-    warnings: [],
-  },
+  ),
+  mkSub('sub_sg', 'SG Pool', [NODE_T2]),
 ]
 
 function makeBaseExit(): ChainExit {

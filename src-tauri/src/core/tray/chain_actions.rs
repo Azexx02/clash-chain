@@ -4,6 +4,7 @@ use chain_outbound::{OutboundTarget, RoutingMode};
 use clash_verge_logging::{Type, logging};
 
 pub(super) const CHAIN_EXIT_PREFIX: &str = "chain_exit:";
+pub(super) const CHAIN_GROUP_PREFIX: &str = "chain_group:";
 pub(super) const CHAIN_DIRECT_ID: &str = "chain_direct";
 pub(super) const CHAIN_NODE_PREFIX: &str = "chain_node:";
 
@@ -15,6 +16,12 @@ pub(super) fn describe_outbound(snap: &ChainSnapshotView, target: &OutboundTarge
             .iter()
             .find(|e| e.id == *exit_id)
             .map_or_else(|| format!("🔒 {exit_id}"), |e| format!("🔒 {}", e.display_name)),
+        OutboundTarget::CustomGroup { group_id } => snap
+            .workspace
+            .custom_groups
+            .iter()
+            .find(|g| g.id == *group_id)
+            .map_or_else(|| format!("⚙ {group_id}"), |g| format!("⚙ {}", g.name)),
         OutboundTarget::RegularNode { node } => node.display_name.clone(),
         OutboundTarget::Direct => "DIRECT".to_owned(),
     }
@@ -49,6 +56,31 @@ pub(super) fn build_chain_tooltip(
     )
 }
 
+async fn resolve_menu_outbound_target(service: &ChainRuntimeService, id: &str) -> Option<OutboundTarget> {
+    if id == CHAIN_DIRECT_ID {
+        return Some(OutboundTarget::Direct);
+    }
+    if let Some(exit_id) = id.strip_prefix(CHAIN_EXIT_PREFIX) {
+        return Some(OutboundTarget::ChainExit {
+            exit_id: exit_id.to_owned(),
+        });
+    }
+    if let Some(group_id) = id.strip_prefix(CHAIN_GROUP_PREFIX) {
+        return Some(OutboundTarget::CustomGroup {
+            group_id: group_id.to_owned(),
+        });
+    }
+    let (source_id, fingerprint) = id.strip_prefix(CHAIN_NODE_PREFIX)?.split_once('|')?;
+    let snap = service.snapshot().await.ok()?;
+    let node = snap
+        .subscriptions
+        .iter()
+        .flat_map(|s| s.nodes.iter())
+        .find(|n| n.source_id == source_id && n.fingerprint == fingerprint)?
+        .clone();
+    Some(OutboundTarget::RegularNode { node })
+}
+
 pub(super) async fn handle_chain_menu_event(id: &str) -> bool {
     let service = ChainRuntimeService::global();
     match id {
@@ -56,50 +88,20 @@ pub(super) async fn handle_chain_menu_event(id: &str) -> bool {
             if let Err(err) = service.switch_routing_mode(RoutingMode::Rule).await {
                 logging!(error, Type::Tray, "Tray switch to Rule mode failed: {err:#}");
             }
-            true
         }
         MenuIds::GLOBAL_MODE => {
             if let Err(err) = service.switch_routing_mode(RoutingMode::Global).await {
                 logging!(error, Type::Tray, "Tray switch to Global mode failed: {err:#}");
             }
-            true
         }
-        CHAIN_DIRECT_ID => {
-            if let Err(err) = service.switch_default_outbound(OutboundTarget::Direct).await {
-                logging!(error, Type::Tray, "Tray switch outbound to DIRECT failed: {err:#}");
+        _ => {
+            let Some(target) = resolve_menu_outbound_target(service, id).await else {
+                return false;
+            };
+            if let Err(err) = service.switch_default_outbound(target).await {
+                logging!(error, Type::Tray, "Tray switch outbound '{id}' failed: {err:#}");
             }
-            true
         }
-        _ if id.starts_with(CHAIN_EXIT_PREFIX) => {
-            if let Some(exit_id) = id.strip_prefix(CHAIN_EXIT_PREFIX)
-                && let Err(err) = service
-                    .switch_default_outbound(OutboundTarget::ChainExit {
-                        exit_id: exit_id.to_owned(),
-                    })
-                    .await
-            {
-                logging!(error, Type::Tray, "Tray switch exit '{exit_id}' failed: {err:#}");
-            }
-            true
-        }
-        _ if id.starts_with(CHAIN_NODE_PREFIX) => {
-            if let Some(rest) = id.strip_prefix(CHAIN_NODE_PREFIX)
-                && let Some((source_id, fingerprint)) = rest.split_once('|')
-                && let Ok(snap) = service.snapshot().await
-                && let Some(node) = snap
-                    .subscriptions
-                    .iter()
-                    .flat_map(|s| s.nodes.iter())
-                    .find(|n| n.source_id == source_id && n.fingerprint == fingerprint)
-                    .cloned()
-                && let Err(err) = service
-                    .switch_default_outbound(OutboundTarget::RegularNode { node })
-                    .await
-            {
-                logging!(error, Type::Tray, "Tray switch regular node failed: {err:#}");
-            }
-            true
-        }
-        _ => false,
     }
+    true
 }

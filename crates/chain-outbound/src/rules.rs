@@ -3,8 +3,9 @@ use crate::custom_groups::CompiledGroups;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{
     ChainWorkspaceConfig, ClaimMatch, ClaimTarget, FailPolicy, Layer1Claim, Layer2Engine, OutboundTarget,
-    ServicePackId, default_cn_direct_rules,
+    RoutineRuleTarget, ServicePackId,
 };
+use crate::routine_rules::{CompiledRuleIndex, CompiledRuleLayer, append_layer2_routine_rules};
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
@@ -22,70 +23,59 @@ pub(crate) const LAN_RULES: &[&str] = &[
 
 pub use crate::dns::build_managed_dns;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_mode_2a_rules_with_groups(
     workspace: &ChainWorkspaceConfig,
     pool: &AssetPool,
     healthy_exits: &HashSet<String>,
     default_outbound_target: &str,
     groups: &CompiledGroups,
+    probe_slot_count: usize,
     alerts: &mut Vec<CompileAlert>,
-) -> Vec<String> {
-    let mut rules = build_rule_preamble(workspace, pool, healthy_exits, default_outbound_target, groups, alerts);
-
-    let Layer2Engine::Builtin {
-        cn_direct,
-        cn_direct_rules,
-        custom_direct,
-        custom_reject,
-    } = &workspace.routing.layer2_engine;
-    for raw in custom_reject {
-        if let Some(rule) = normalize_rule_line(raw, "REJECT") {
-            rules.push(rule);
-        }
-    }
-    for raw in custom_direct {
-        if let Some(rule) = normalize_rule_line(raw, "DIRECT") {
-            rules.push(rule);
-        }
-    }
-    if *cn_direct {
-        match cn_direct_rules {
-            Some(custom_cn) => {
-                for raw in custom_cn {
-                    if let Some(rule) = normalize_rule_line(raw, "DIRECT") {
-                        rules.push(rule);
-                    }
-                }
-            }
-            None => rules.extend(default_cn_direct_rules()),
-        }
-    }
-
-    rules.push(format!("MATCH,{RESERVED_OBJECT_PREFIX}default_outbound"));
-    rules
-}
-
-fn build_rule_preamble(
-    workspace: &ChainWorkspaceConfig,
-    pool: &AssetPool,
-    healthy_exits: &HashSet<String>,
-    default_outbound_target: &str,
-    groups: &CompiledGroups,
-    alerts: &mut Vec<CompileAlert>,
-) -> Vec<String> {
+) -> (Vec<String>, CompiledRuleIndex) {
+    let mut index = CompiledRuleIndex::default();
     let mut rules = Vec::new();
-    rules.push(format!("IN-NAME,_co_probe_in,{RESERVED_OBJECT_PREFIX}probe_sel"));
-    for lan in LAN_RULES {
-        rules.push((*lan).to_owned());
+    for slot in 0..probe_slot_count.max(1) {
+        let (in_name, sel_name) = probe_slot_names(slot);
+        rules.push(format!("IN-NAME,{in_name},{sel_name}"));
     }
-
+    for lan in LAN_RULES {
+        let line = (*lan).to_owned();
+        index.record_rule_line(&line, CompiledRuleLayer::SystemBypass);
+        rules.push(line);
+    }
     for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
         let target = resolve_claim_target(claim, pool, healthy_exits, default_outbound_target, groups, alerts);
         for rule_prefix in expand_claim_match(&claim.match_rule) {
-            rules.push(format!("{rule_prefix},{target}"));
+            let line = format!("{rule_prefix},{target}");
+            index.record_rule_line(&line, CompiledRuleLayer::Layer1Claim);
+            rules.push(line);
         }
     }
-    rules
+
+    append_layer2_routine_rules(workspace, pool, healthy_exits, groups, &mut rules, &mut index, alerts);
+
+    let match_line = format!("MATCH,{RESERVED_OBJECT_PREFIX}default_outbound");
+    index.record_rule_line(&match_line, CompiledRuleLayer::Layer3Default);
+    rules.push(match_line);
+    (rules, index)
+}
+
+pub(crate) fn probe_slot_names(slot: usize) -> (String, String) {
+    if slot == 0 {
+        ("_co_probe_in".to_owned(), format!("{RESERVED_OBJECT_PREFIX}probe_sel"))
+    } else {
+        (
+            format!("_co_probe_in_{slot}"),
+            format!("{RESERVED_OBJECT_PREFIX}probe_sel_{slot}"),
+        )
+    }
+}
+
+fn insert_custom_group_exits(workspace: &ChainWorkspaceConfig, group_id: &str, active: &mut BTreeSet<String>) {
+    if let Some(group) = workspace.custom_groups.iter().find(|g| g.id == group_id) {
+        active.extend(group.exit_ids.iter().cloned());
+    }
 }
 
 #[must_use]
@@ -93,8 +83,12 @@ pub fn collect_active_exit_ids(workspace: &ChainWorkspaceConfig) -> BTreeSet<Str
     let mut active = BTreeSet::new();
     match workspace.routing.mode {
         crate::model::RoutingMode::Rule => {
-            if let OutboundTarget::ChainExit { exit_id } = &workspace.routing.default_outbound {
-                active.insert(exit_id.clone());
+            match &workspace.routing.default_outbound {
+                OutboundTarget::ChainExit { exit_id } => {
+                    active.insert(exit_id.clone());
+                }
+                OutboundTarget::CustomGroup { group_id } => insert_custom_group_exits(workspace, group_id, &mut active),
+                OutboundTarget::RegularNode { .. } | OutboundTarget::Direct => {}
             }
             for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
                 match &claim.target {
@@ -102,19 +96,42 @@ pub fn collect_active_exit_ids(workspace: &ChainWorkspaceConfig) -> BTreeSet<Str
                         active.insert(exit_id.clone());
                     }
                     ClaimTarget::CustomGroup { group_id } => {
-                        if let Some(group) = workspace.custom_groups.iter().find(|g| g.id == *group_id) {
-                            active.extend(group.exit_ids.iter().cloned());
-                        }
+                        insert_custom_group_exits(workspace, group_id, &mut active);
                     }
                     ClaimTarget::RegularNode { .. } | ClaimTarget::SourceGroup { .. } => {}
                 }
             }
-        }
-        crate::model::RoutingMode::Global => {
-            if let OutboundTarget::ChainExit { exit_id } = &workspace.routing.global_outbound {
-                active.insert(exit_id.clone());
+            let Layer2Engine::Builtin {
+                rule_sets,
+                subscription_policies,
+                ..
+            } = &workspace.routing.layer2_engine;
+            crate::raw_rule_target::collect_cn_direct_active_exits(workspace, &mut active);
+            for rs in rule_sets.iter().filter(|r| r.enabled) {
+                if let RoutineRuleTarget::CustomGroup { group_id } = &rs.target {
+                    insert_custom_group_exits(workspace, group_id, &mut active);
+                }
+            }
+            for policy in subscription_policies.iter().filter(|p| p.enabled) {
+                for sg in policy.specialized_groups.iter().filter(|g| g.enabled) {
+                    if let RoutineRuleTarget::CustomGroup { group_id } = &sg.target {
+                        insert_custom_group_exits(workspace, group_id, &mut active);
+                    }
+                }
+                if policy.generic_main_enabled
+                    && let RoutineRuleTarget::CustomGroup { group_id } = &policy.generic_main_target
+                {
+                    insert_custom_group_exits(workspace, group_id, &mut active);
+                }
             }
         }
+        crate::model::RoutingMode::Global => match &workspace.routing.global_outbound {
+            OutboundTarget::ChainExit { exit_id } => {
+                active.insert(exit_id.clone());
+            }
+            OutboundTarget::CustomGroup { group_id } => insert_custom_group_exits(workspace, group_id, &mut active),
+            OutboundTarget::RegularNode { .. } | OutboundTarget::Direct => {}
+        },
     }
     active
 }
@@ -125,6 +142,7 @@ pub fn describe_outbound_label(target: &OutboundTarget, exit_names: &HashMap<Str
         OutboundTarget::ChainExit { exit_id } => exit_names
             .get(exit_id)
             .map_or_else(|| format!("🔒 {exit_id}"), |name| format!("🔒 {name}")),
+        OutboundTarget::CustomGroup { group_id } => format!("⚙ {group_id}"),
         OutboundTarget::RegularNode { node } => node.display_name.clone(),
         OutboundTarget::Direct => "DIRECT".to_owned(),
     }
@@ -217,14 +235,8 @@ fn apply_claim_fail_policy(
 
 fn expand_claim_match(rule: &ClaimMatch) -> Vec<String> {
     match rule {
-        ClaimMatch::Process(proc_name) => {
-            let trimmed = proc_name.trim();
-            if trimmed.is_empty() {
-                Vec::new()
-            } else {
-                vec![format!("PROCESS-NAME,{trimmed}")]
-            }
-        }
+        ClaimMatch::Process(p) if p.trim().is_empty() => Vec::new(),
+        ClaimMatch::Process(p) => vec![format!("PROCESS-NAME,{}", p.trim())],
         ClaimMatch::Domain(raw) => expand_domain_rule(raw),
         ClaimMatch::Ip(raw) => expand_ip_rule(raw),
         ClaimMatch::ServicePack(pack) => service_pack_rules(*pack),
@@ -234,12 +246,22 @@ fn expand_claim_match(rule: &ClaimMatch) -> Vec<String> {
 fn expand_domain_rule(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Vec::new();
+        Vec::new()
+    } else if trimmed.contains(',') {
+        vec![trimmed.to_owned()]
+    } else {
+        vec![format!("DOMAIN-SUFFIX,{trimmed}")]
     }
-    if trimmed.contains(',') {
-        return vec![trimmed.to_owned()];
+}
+
+fn format_cidr(raw: &str) -> String {
+    if raw.contains('/') {
+        raw.to_owned()
+    } else if raw.contains(':') {
+        format!("{raw}/128")
+    } else {
+        format!("{raw}/32")
     }
-    vec![format!("DOMAIN-SUFFIX,{trimmed}")]
 }
 
 fn expand_ip_rule(raw: &str) -> Vec<String> {
@@ -250,13 +272,7 @@ fn expand_ip_rule(raw: &str) -> Vec<String> {
     if trimmed.contains(',') {
         return vec![trimmed.to_owned()];
     }
-    let cidr = if trimmed.contains('/') {
-        trimmed.to_owned()
-    } else if trimmed.contains(':') {
-        format!("{trimmed}/128")
-    } else {
-        format!("{trimmed}/32")
-    };
+    let cidr = format_cidr(trimmed);
     let prefix = if cidr.contains(':') { "IP-CIDR6" } else { "IP-CIDR" };
     vec![format!("{prefix},{cidr},no-resolve")]
 }
@@ -291,22 +307,16 @@ fn service_pack_rules(pack: ServicePackId) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn normalize_rule_line(raw: &str, action: &str) -> Option<String> {
+pub(crate) fn normalize_rule_line(raw: &str, action: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.starts_with('#') {
         return None;
     }
     let parts: Vec<&str> = trimmed.split(',').map(str::trim).collect();
     match parts.as_slice() {
         [single] if !single.is_empty() => {
             if single.parse::<IpAddr>().is_ok() || single.contains('/') {
-                let cidr = if single.contains('/') {
-                    (*single).to_owned()
-                } else if single.contains(':') {
-                    format!("{single}/128")
-                } else {
-                    format!("{single}/32")
-                };
+                let cidr = format_cidr(single);
                 let rule_type = if cidr.contains(':') { "IP-CIDR6" } else { "IP-CIDR" };
                 Some(format!("{rule_type},{cidr},{action},no-resolve"))
             } else {
@@ -315,6 +325,13 @@ fn normalize_rule_line(raw: &str, action: &str) -> Option<String> {
         }
         [kind, pattern] => Some(format!("{kind},{pattern},{action}")),
         [kind, pattern, third] if *third == "no-resolve" => Some(format!("{kind},{pattern},{action},no-resolve")),
+        [kind, pattern, target] if target.eq_ignore_ascii_case("DEFAULT") => {
+            Some(format!("{kind},{pattern},{RESERVED_OBJECT_PREFIX}default_outbound"))
+        }
+        [kind, pattern, target, rest @ ..] if target.eq_ignore_ascii_case("DEFAULT") => Some(format!(
+            "{kind},{pattern},{RESERVED_OBJECT_PREFIX}default_outbound,{}",
+            rest.join(",")
+        )),
         _ => Some(trimmed.to_owned()),
     }
 }

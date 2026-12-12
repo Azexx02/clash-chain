@@ -1,4 +1,5 @@
 use crate::model::NodeRef;
+use crate::routine_rules_model::{RuleSetConfig, SubscriptionRulePolicy};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -96,7 +97,17 @@ pub struct Layer1Claim {
 
 #[must_use]
 pub fn default_cn_direct_rules() -> Vec<String> {
-    vec!["GEOSITE,cn,DIRECT".to_owned(), "GEOIP,CN,DIRECT".to_owned()]
+    [
+        "GEOSITE,private,DIRECT",
+        "GEOSITE,apple-cn,DIRECT",
+        "GEOSITE,microsoft@cn,DIRECT",
+        "GEOSITE,steam@cn,DIRECT",
+        "GEOSITE,category-games@cn,DIRECT",
+        "GEOSITE,cn,DIRECT",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -110,6 +121,10 @@ pub enum Layer2Engine {
         custom_direct: Vec<String>,
         #[serde(default)]
         custom_reject: Vec<String>,
+        #[serde(default)]
+        rule_sets: Vec<RuleSetConfig>,
+        #[serde(default)]
+        subscription_policies: Vec<SubscriptionRulePolicy>,
     },
 }
 
@@ -120,6 +135,8 @@ impl Default for Layer2Engine {
             cn_direct_rules: None,
             custom_direct: Vec::new(),
             custom_reject: Vec::new(),
+            rule_sets: Vec::new(),
+            subscription_policies: Vec::new(),
         }
     }
 }
@@ -129,6 +146,9 @@ impl Default for Layer2Engine {
 pub enum OutboundTarget {
     ChainExit {
         exit_id: String,
+    },
+    CustomGroup {
+        group_id: String,
     },
     RegularNode {
         node: NodeRef,

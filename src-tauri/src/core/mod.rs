@@ -2,6 +2,7 @@ pub mod auto_backup;
 pub mod autostart;
 pub mod backup;
 pub mod chain_gateway;
+pub(crate) mod chain_probe_pool;
 pub mod chain_runtime;
 pub mod chain_scan;
 pub mod chain_sync;

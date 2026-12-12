@@ -151,31 +151,6 @@ pub(crate) fn is_excluded(physical: &PhysicalNode, patterns: &[String]) -> bool 
     })
 }
 
-pub(crate) fn pick_distinct_entry_candidates<'a>(
-    candidates: &[&'a PhysicalNode],
-    max_count: usize,
-    deprioritize_domains: &HashSet<&str>,
-) -> Vec<&'a PhysicalNode> {
-    let mut picked = Vec::with_capacity(max_count);
-    let mut used_domains = HashSet::new();
-
-    for pass_deprioritized in [false, true] {
-        for &node in candidates {
-            if picked.len() >= max_count {
-                return picked;
-            }
-            let is_deprioritized = deprioritize_domains.contains(node.entry_domain.as_str());
-            if is_deprioritized != pass_deprioritized {
-                continue;
-            }
-            if used_domains.insert(node.entry_domain.as_str()) {
-                picked.push(node);
-            }
-        }
-    }
-    picked
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn nodes_conflict_for_chain(
     source_a: &str,

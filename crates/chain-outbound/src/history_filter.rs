@@ -1,6 +1,7 @@
 use crate::dag::CompiledPath;
 use crate::gateway::{MihomoGateway, PassivePathTraffic};
 use crate::model::ProbeSettings;
+use crate::scoring::effective_path_utility;
 use crate::supervisor::ExitGuardState;
 use crate::telemetry::PathOrigin;
 use std::collections::{HashMap, HashSet};
@@ -12,6 +13,8 @@ const OFFLINE_DIRECT_TIMEOUT_MS: u32 = 3_000;
 const BULK_TIMEOUT_CONCURRENCY: usize = 12;
 const BULK_TIMEOUT_MIN_NODES: usize = 3;
 const BULK_TIMEOUT_RATIO_PCT: usize = 80;
+const PASSIVE_HEALTHY_HIGH_KBPS: u32 = 12_000;
+const PASSIVE_HEALTHY_FLOOR_KBPS: u32 = 4_000;
 
 #[derive(Debug, Clone)]
 pub(crate) struct MeasuredOutcome {
@@ -20,6 +23,13 @@ pub(crate) struct MeasuredOutcome {
     pub throughput_kbps: u32,
     pub ttfb_ms: u32,
     pub observed_ip: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PassiveTrafficSignal {
+    ActiveHealthy { defer_rank: bool },
+    DegradedStall,
+    Neutral,
 }
 
 pub(crate) async fn should_discard_round_offline<G: MihomoGateway>(
@@ -52,7 +62,8 @@ pub(crate) async fn should_discard_round_offline<G: MihomoGateway>(
 
 pub(crate) async fn detect_bulk_timeout_sources<G: MihomoGateway + 'static>(
     gateway: Arc<G>,
-    state: &ExitGuardState,
+    subscription_proxy_map: &HashMap<String, Vec<(String, String)>>,
+    relay_proxy_map: &HashMap<(String, String), String>,
     outcomes: &[MeasuredOutcome],
     probe: &ProbeSettings,
 ) -> HashSet<String> {
@@ -78,16 +89,14 @@ pub(crate) async fn detect_bulk_timeout_sources<G: MihomoGateway + 'static>(
         if node_results.values().any(|&ok| ok) {
             continue;
         }
-        let mut all_candidates: HashMap<String, String> = state
-            .info
-            .subscription_proxy_map
+        let mut all_candidates: HashMap<String, String> = subscription_proxy_map
             .get(&source_id)
             .into_iter()
             .flatten()
             .cloned()
             .collect();
         if all_candidates.is_empty() {
-            for ((src, fp), proxy_name) in &state.info.relay_proxy_map {
+            for ((src, fp), proxy_name) in relay_proxy_map {
                 if src == &source_id {
                     all_candidates.insert(fp.clone(), proxy_name.clone());
                 }
@@ -213,22 +222,26 @@ pub(crate) async fn confirm_ranker_winner_live<G: MihomoGateway>(
     Some(winner_rtt)
 }
 
-pub(crate) fn qualifies_challenger(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn qualifies_challenger_utility(
     active: &CompiledPath,
     cand: &CompiledPath,
     active_sr: u64,
     active_tp: u32,
+    active_ttfb: u32,
     cand_sr: u64,
     cand_tp: u32,
+    cand_ttfb: u32,
 ) -> bool {
     if cand_sr < 95 || cand_tp == 0 {
         return false;
     }
-    let reliability_win = active_sr < 85 && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 70;
-    let throughput_win = active_sr >= 85 && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 130;
-    let tier1_failback = active.origin == PathOrigin::Auto2Hop
-        && cand.origin == PathOrigin::Auto1Hop
-        && u64::from(cand_tp) * 100 >= u64::from(active_tp) * 85;
+    let active_u = effective_path_utility(active_tp, active_ttfb, active.hops.len());
+    let cand_u = effective_path_utility(cand_tp, cand_ttfb, cand.hops.len());
+    let reliability_win = active_sr < 85 && cand_u * 100 >= active_u * 70;
+    let throughput_win = active_sr >= 85 && cand_u * 100 >= active_u * 130;
+    let tier1_failback =
+        active.origin == PathOrigin::Auto2Hop && cand.origin == PathOrigin::Auto1Hop && cand_u * 100 >= active_u * 85;
     let custom_restore = matches!(
         active.origin,
         PathOrigin::Auto1Hop | PathOrigin::Auto2Hop | PathOrigin::Direct
@@ -261,30 +274,51 @@ pub(crate) fn pick_distinct_and_pinned(
     }
 }
 
-pub(crate) fn evaluate_passive_liveness(
+pub(crate) fn evaluate_passive_signal(
     state: &mut ExitGuardState,
     active: &CompiledPath,
     traffic: &PassivePathTraffic,
     now: u64,
-) -> bool {
+) -> PassiveTrafficSignal {
     let prev = state.prev_passive.take();
     state.prev_passive = Some((active.obj_name.clone(), traffic.total_download_bytes, now));
+    if traffic.active_connections >= 2
+        && traffic.stalled_connections >= 2
+        && traffic.stalled_connections * 100 >= traffic.active_connections * 30
+    {
+        return PassiveTrafficSignal::DegradedStall;
+    }
     let Some((prev_obj, prev_dl, prev_ts)) = prev else {
-        return false;
+        return PassiveTrafficSignal::Neutral;
     };
     if prev_obj != active.obj_name || now <= prev_ts {
-        return false;
+        return PassiveTrafficSignal::Neutral;
     }
     let delta_dl = traffic.total_download_bytes.saturating_sub(prev_dl);
     let elapsed = now.saturating_sub(prev_ts);
     if traffic.stalled_connections > 0 || delta_dl < 4_096 {
-        return false;
+        return PassiveTrafficSignal::Neutral;
     }
+    let mut defer_rank = false;
     if elapsed > 0 && delta_dl >= 32_768 {
         let kbps = u32::try_from(delta_dl.saturating_mul(8) / elapsed.saturating_mul(1_000)).unwrap_or(u32::MAX);
         if kbps > 0 {
             state.telemetry.last_throughput_kbps = Some(kbps);
+            let hist_tp = state
+                .ranker
+                .histories
+                .get(&active.path_id)
+                .map_or(0, crate::budget::PathHistory::median_throughput_kbps);
+            let high_rate = kbps >= PASSIVE_HEALTHY_HIGH_KBPS;
+            let matches_hist = hist_tp > 0 && kbps >= PASSIVE_HEALTHY_FLOOR_KBPS && kbps * 10 >= hist_tp * 8;
+            defer_rank = elapsed >= 3 && (high_rate || matches_hist);
         }
     }
-    state.telemetry.baseline_exit_ip.is_some() && state.last_active_rtt_ts.is_some_and(|ts| now.saturating_sub(ts) < 60)
+    let fresh_liveness = state.telemetry.baseline_exit_ip.is_some()
+        && state.last_active_rtt_ts.is_some_and(|ts| now.saturating_sub(ts) < 60);
+    if fresh_liveness {
+        PassiveTrafficSignal::ActiveHealthy { defer_rank }
+    } else {
+        PassiveTrafficSignal::Neutral
+    }
 }

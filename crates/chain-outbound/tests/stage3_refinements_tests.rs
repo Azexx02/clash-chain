@@ -128,6 +128,8 @@ fn dormant_exit_paths_present_in_probe_sel_and_excluded_nodes_respected() {
                 cn_direct_rules: Some(vec!["DOMAIN-SUFFIX,cn,DIRECT".to_owned()]),
                 custom_direct: Vec::new(),
                 custom_reject: Vec::new(),
+                rule_sets: Vec::new(),
+                subscription_policies: Vec::new(),
             },
             ..ClientRoutingConfig::default()
         },

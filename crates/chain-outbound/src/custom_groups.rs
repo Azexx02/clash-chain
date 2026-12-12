@@ -1,9 +1,18 @@
 use crate::asset::AssetPool;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
-use crate::model::{ChainWorkspaceConfig, ClaimTarget, CustomProxyGroup, CustomProxyGroupType};
+use crate::model::{
+    ChainWorkspaceConfig, ClaimTarget, CustomProxyGroup, CustomProxyGroupType, Layer2Engine, RoutineRuleTarget,
+};
 use serde_yaml_ng::{Mapping, Value};
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
+
+#[must_use]
+pub fn source_group_target_name(source_id: &str, group_name: &str) -> String {
+    let digest = Sha256::digest(format!("{source_id}:{group_name}").as_bytes());
+    let short = hex::encode(&digest[..8]);
+    format!("{RESERVED_OBJECT_PREFIX}sg.{short}")
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct CompiledGroups {
@@ -42,11 +51,42 @@ pub(crate) fn compile_proxy_groups(
 
     let mut needed_source_groups: Vec<(String, String)> = Vec::new();
     let mut seen_sg = HashSet::new();
+    let mut push_sg = |source_id: &str, group_name: &str| {
+        let key = (source_id.to_owned(), group_name.to_owned());
+        if seen_sg.insert(key.clone()) {
+            needed_source_groups.push(key);
+        }
+    };
     for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
-        if let ClaimTarget::SourceGroup { source_id, group_name } = &claim.target
-            && seen_sg.insert((source_id.clone(), group_name.clone()))
+        if let ClaimTarget::SourceGroup { source_id, group_name } = &claim.target {
+            push_sg(source_id, group_name);
+        }
+    }
+    let Layer2Engine::Builtin {
+        cn_direct,
+        cn_direct_rules,
+        rule_sets,
+        subscription_policies,
+        ..
+    } = &workspace.routing.layer2_engine;
+    if *cn_direct && let Some(lines) = cn_direct_rules {
+        crate::raw_rule_target::collect_cn_direct_source_groups(lines, &mut push_sg);
+    }
+    for rs in rule_sets.iter().filter(|r| r.enabled) {
+        if let RoutineRuleTarget::SourceGroup { source_id, group_name } = &rs.target {
+            push_sg(source_id, group_name);
+        }
+    }
+    for policy in subscription_policies.iter().filter(|p| p.enabled) {
+        for sg in policy.specialized_groups.iter().filter(|g| g.enabled) {
+            if let RoutineRuleTarget::SourceGroup { source_id, group_name } = &sg.target {
+                push_sg(source_id, group_name);
+            }
+        }
+        if policy.generic_main_enabled
+            && let RoutineRuleTarget::SourceGroup { source_id, group_name } = &policy.generic_main_target
         {
-            needed_source_groups.push((source_id.clone(), group_name.clone()));
+            push_sg(source_id, group_name);
         }
     }
 
@@ -55,9 +95,7 @@ pub(crate) fn compile_proxy_groups(
         if proxies.is_empty() {
             continue;
         }
-        let digest = Sha256::digest(format!("{source_id}:{group_name}").as_bytes());
-        let short = hex::encode(&digest[..8]);
-        let target_name = format!("{RESERVED_OBJECT_PREFIX}sg.{short}");
+        let target_name = source_group_target_name(&source_id, &group_name);
         proxy_groups.push(build_mihomo_group(
             &target_name,
             CustomProxyGroupType::UrlTest,

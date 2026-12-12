@@ -238,15 +238,14 @@ async fn ranker_hysteresis_exploration_pin_and_ip_drift_redline() {
 
     clock.0.store(30_000, Ordering::Relaxed);
     engine.rank_tick_exit("exit_us").await.unwrap();
-    clock.0.store(45_000, Ordering::Relaxed);
-    engine.rank_tick_exit("exit_us").await.unwrap();
-    // Single median-exceeding round reaches consecutive_wins=1, not K=2 yet.
+    // Single median-exceeding round reaches consecutive_wins=1, not K=2 yet (and pins p_third).
     assert!(matches!(
         engine.snapshot_telemetry().await["exit_us"].state,
         ExitRuntimeState::AutoSteady { .. }
     ));
 
-    clock.0.store(60_000, Ordering::Relaxed);
+    // Pinned 2-path confirmation promotes p_third (consecutive_wins=2) and catches IP drift redline.
+    clock.0.store(45_000, Ordering::Relaxed);
     engine.rank_tick_exit("exit_us").await.unwrap();
 
     let r3 = engine.snapshot_telemetry().await;

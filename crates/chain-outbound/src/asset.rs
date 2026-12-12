@@ -1,6 +1,8 @@
 use crate::error::ChainError;
 use crate::fingerprint::{RESERVED_OBJECT_PREFIX, compute_proxy_fingerprint};
 use crate::model::NodeRef;
+use crate::routine_rules_model::{ExtractedRulesSummary, ExtractedSubscriptionRule};
+use crate::sub_rule_extract::extract_subscription_rules;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use sha2::{Digest as _, Sha256};
@@ -56,6 +58,8 @@ pub struct SubscriptionAsset {
     pub label: String,
     pub nodes: Vec<PhysicalNode>,
     pub groups: Vec<SourceGroupCapsule>,
+    pub extracted_rules: Vec<ExtractedSubscriptionRule>,
+    pub extracted_summary: ExtractedRulesSummary,
     pub warnings: Vec<String>,
 }
 
@@ -74,6 +78,8 @@ pub struct SubscriptionSummary {
     pub label: String,
     pub nodes: Vec<NodeRef>,
     pub groups: Vec<GroupCapsuleSummary>,
+    #[serde(default)]
+    pub extracted_rules: ExtractedRulesSummary,
     pub warnings: Vec<String>,
 }
 
@@ -118,11 +124,14 @@ impl SubscriptionAsset {
         }
 
         let groups = parse_group_capsules(&source_id, mapping, &name_to_fp);
+        let (extracted_rules, extracted_summary) = extract_subscription_rules(mapping, &name_to_fp, &groups);
         Self {
             source_id,
             label,
             nodes,
             groups,
+            extracted_rules,
+            extracted_summary,
             warnings,
         }
     }
@@ -142,6 +151,7 @@ impl SubscriptionAsset {
                     member_fingerprints: g.member_fingerprints.clone(),
                 })
                 .collect(),
+            extracted_rules: self.extracted_summary.clone(),
             warnings: self.warnings.clone(),
         }
     }

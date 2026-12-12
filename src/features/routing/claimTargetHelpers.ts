@@ -88,3 +88,25 @@ export function formatClaimTarget(
       return `${t.targetNodePrefix}${target.node.displayName}`
   }
 }
+
+export const DEFAULT_CN_DIRECT_RULES = [
+  'GEOSITE,private,DIRECT',
+  'GEOSITE,apple-cn,DIRECT',
+  'GEOSITE,microsoft@cn,DIRECT',
+  'GEOSITE,steam@cn,DIRECT',
+  'GEOSITE,category-games@cn,DIRECT',
+  'GEOSITE,cn,DIRECT',
+]
+
+export function claimTargetToRuleToken(target: ClaimTarget): string {
+  switch (target.kind) {
+    case 'chainExit':
+      return `EXIT:${target.exit_id}`
+    case 'customGroup':
+      return `CG:${target.group_id}`
+    case 'sourceGroup':
+      return `SG:${target.source_id}/${target.group_name}`
+    case 'regularNode':
+      return `NODE:${target.node.sourceId}:${target.node.fingerprint}`
+  }
+}

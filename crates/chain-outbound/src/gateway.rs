@@ -1,6 +1,8 @@
 use crate::error::ChainError;
 use crate::scan_types::ThroughputSample;
 use async_trait::async_trait;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +26,17 @@ pub trait MihomoGateway: Send + Sync {
         duration_ms: u64,
         max_bytes: usize,
     ) -> Result<ThroughputSample, ChainError>;
+
+    async fn measure_throughput_guided(
+        &self,
+        path_obj: &str,
+        url: &str,
+        duration_ms: u64,
+        max_bytes: usize,
+        _leader_kbps: Arc<AtomicU32>,
+    ) -> Result<ThroughputSample, ChainError> {
+        self.measure_throughput(path_obj, url, duration_ms, max_bytes).await
+    }
 
     async fn is_network_online(&self) -> bool {
         true

@@ -1,4 +1,6 @@
-use super::chain_actions::{CHAIN_DIRECT_ID, CHAIN_EXIT_PREFIX, CHAIN_NODE_PREFIX, describe_outbound};
+use super::chain_actions::{
+    CHAIN_DIRECT_ID, CHAIN_EXIT_PREFIX, CHAIN_GROUP_PREFIX, CHAIN_NODE_PREFIX, describe_outbound,
+};
 use super::menu_def::{MenuIds, MenuTexts};
 use crate::config::IVerge;
 use crate::core::chain_runtime::ChainSnapshotView;
@@ -204,6 +206,19 @@ fn build_outbounds_submenu(
             app_handle,
             format!("{CHAIN_EXIT_PREFIX}{}", exit.id),
             format!("🔒 {}   | {}", exit.display_name, status),
+            true,
+            selected,
+            None::<&str>,
+        )?;
+        items.push(Box::new(check));
+    }
+
+    for group in &snap.workspace.custom_groups {
+        let selected = matches!(current_target, OutboundTarget::CustomGroup { group_id } if group_id == &group.id);
+        let check = CheckMenuItem::with_id(
+            app_handle,
+            format!("{CHAIN_GROUP_PREFIX}{}", group.id),
+            format!("⚙ {}", group.name),
             true,
             selected,
             None::<&str>,

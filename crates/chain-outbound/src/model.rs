@@ -1,3 +1,8 @@
+pub use crate::routine_rules_model::{
+    ExtractedRuleBucket, ExtractedRulesSummary, ExtractedSubscriptionRule, RoutineRuleTarget, RuleSetBehavior,
+    RuleSetConfig, RuleSetFormat, SpecializedGroupRuleSummary, SubGroupRulePolicy, SubscriptionRulePolicy,
+    SubscriptionRulesPreview,
+};
 pub use crate::routing_model::{
     ClaimMatch, ClaimTarget, ClientRoutingConfig, CustomProxyGroup, CustomProxyGroupType, FailPolicy, Layer1Claim,
     Layer2Engine, OutboundTarget, ProbeSettings, RoutingMode, ServicePackId, default_cn_direct_rules,

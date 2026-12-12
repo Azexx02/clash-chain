@@ -13,6 +13,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { ExitStatusCard } from '@/features/home/ExitStatusCard'
 import { IpInfoCard } from '@/features/home/IpInfoCard'
+import { ProxyGroupsSection } from '@/features/home/ProxyGroupsSection'
 import { RegularNodeTile } from '@/features/home/RegularNodeTile'
 import { TrafficStatsCard } from '@/features/home/TrafficStatsCard'
 import {
@@ -33,6 +34,9 @@ function isSameOutbound(a: OutboundTarget, b: OutboundTarget): boolean {
   }
   if (a.kind === 'chainExit' && b.kind === 'chainExit') {
     return a.exit_id === b.exit_id
+  }
+  if (a.kind === 'customGroup' && b.kind === 'customGroup') {
+    return a.group_id === b.group_id
   }
   if (a.kind === 'regularNode' && b.kind === 'regularNode') {
     return (
@@ -58,6 +62,7 @@ export function HomeFeature() {
     useServiceStore((s) => s.opState.status === 'working') ||
     Boolean(runtimeState?.opInFlight)
   const chainExits = useTopologyStore((s) => s.chainExits)
+  const customGroups = useTopologyStore((s) => s.customGroups)
   const subscriptions = useTopologyStore((s) => s.subscriptions)
   const subscriptionExcludedNodes = useTopologyStore(
     (s) => s.subscriptionExcludedNodes,
@@ -229,6 +234,14 @@ export function HomeFeature() {
           </div>
         )}
       </section>
+
+      <ProxyGroupsSection
+        customGroups={customGroups}
+        currentTarget={currentTarget}
+        onSelect={(target) => {
+          void switchOutbound(target)
+        }}
+      />
 
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

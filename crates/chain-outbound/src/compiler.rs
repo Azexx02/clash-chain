@@ -1,10 +1,12 @@
 use crate::asset::AssetPool;
+use crate::cluster::CompilePathHints;
 use crate::dag::{CompiledPath, validate_exit_dag_with_pool};
 use crate::emit::{build_physical_proxies, emit_path_proxies, finalize_mode_2a_config, hidden_select_group};
 use crate::error::ChainError;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, FailPolicy, OutboundTarget, RoutingMode};
-use crate::prune::build_exit_paths_with_excludes;
+use crate::prune::build_exit_paths_with_hints;
+use crate::routine_rules::CompiledRuleIndex;
 use crate::rules::{collect_active_exit_ids, describe_outbound_label};
 use crate::telemetry::{AlertSeverity, CompileAlert, GlobalBypassWarning};
 use serde_yaml_ng::{Mapping, Value};
@@ -35,6 +37,7 @@ pub struct CompilationOutput {
     pub desired_selections: Vec<(String, String)>,
     pub alerts: Vec<CompileAlert>,
     pub global_bypass_warning: Option<GlobalBypassWarning>,
+    pub rule_index: CompiledRuleIndex,
 }
 
 pub fn compile_mode_2a(
@@ -49,6 +52,15 @@ pub fn compile_workspace(
     workspace: &ChainWorkspaceConfig,
     pool: &AssetPool,
     probe_port: u16,
+) -> Result<CompilationOutput, ChainError> {
+    compile_workspace_with_hints(workspace, pool, &[probe_port], &CompilePathHints::default())
+}
+
+pub fn compile_workspace_with_hints(
+    workspace: &ChainWorkspaceConfig,
+    pool: &AssetPool,
+    probe_ports: &[u16],
+    hints: &CompilePathHints,
 ) -> Result<CompilationOutput, ChainError> {
     validate_workspace_exits(workspace, pool)?;
     let mut alerts = Vec::new();
@@ -68,6 +80,7 @@ pub fn compile_workspace(
             exit,
             pool,
             &[],
+            hints,
             &mut compiled_proxies,
             &mut proxy_groups,
             &mut probe_members,
@@ -80,10 +93,10 @@ pub fn compile_workspace(
         compiled_exits.insert(exit.id.clone(), info);
     }
 
-    let config = finalize_mode_2a_config(
+    let (config, rule_index) = finalize_mode_2a_config(
         workspace,
         pool,
-        probe_port,
+        probe_ports,
         compiled_proxies,
         proxy_groups,
         probe_members,
@@ -101,6 +114,7 @@ pub fn compile_workspace(
         desired_selections,
         alerts,
         global_bypass_warning,
+        rule_index,
     })
 }
 
@@ -117,10 +131,12 @@ fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) 
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compile_single_exit(
     exit: &ChainExitConfig,
     pool: &AssetPool,
     workspace_excluded: &[String],
+    hints: &CompilePathHints,
     compiled_proxies: &mut Vec<Value>,
     proxy_groups: &mut Vec<Value>,
     probe_members: &mut Vec<String>,
@@ -142,7 +158,7 @@ fn compile_single_exit(
         return empty_unhealthy_exit(exit, selector_group);
     };
 
-    let paths = build_exit_paths_with_excludes(exit, pool, workspace_excluded);
+    let paths = build_exit_paths_with_hints(exit, pool, workspace_excluded, hints);
     if paths.is_empty() {
         alerts.push(CompileAlert {
             code: "EXIT_NO_PATHS".to_owned(),
@@ -285,6 +301,12 @@ fn detect_global_bypass_warning(
             }
             ClaimTarget::RegularNode { .. } => None,
             ClaimTarget::CustomGroup { group_id } => {
+                if matches!(
+                    &workspace.routing.global_outbound,
+                    OutboundTarget::CustomGroup { group_id: g } if g == group_id
+                ) {
+                    return None;
+                }
                 let refs_other_exit = workspace
                     .custom_groups
                     .iter()

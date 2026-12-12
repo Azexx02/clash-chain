@@ -20,6 +20,10 @@ function layerLabel(layer: string, t: MessageMap): string {
   switch (layer) {
     case 'layer1_claim':
       return t.auditLayer1Claim
+    case 'layer2_ruleset':
+      return t.auditLayer2RuleSet
+    case 'layer2_subscription':
+      return t.auditLayer2Subscription
     case 'layer2_builtin':
       return t.auditLayer2Builtin
     case 'layer3_default':

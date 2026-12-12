@@ -1,23 +1,20 @@
 use crate::budget::ExitRankerState;
 use crate::compiler::CompiledExitInfo;
 use crate::dag::CompiledPath;
-use crate::error::ChainError;
+use crate::gateway::{Clock, MihomoGateway};
 use crate::guard::ExitGuardEngine;
-use crate::guard::{Clock, MihomoGateway};
-use crate::model::ProbeSettings;
 use crate::telemetry::{ExitRuntimeState, ExitTelemetry, FreezeReason, PathOrigin};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use futures::stream::{self, StreamExt as _};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 const PATH_BACKOFF_SECS: [u64; 3] = [300, 900, 1800];
 const ENTRY_BREAKER_SECS: u64 = 900;
-const PROBE_TIMEOUT_MS: u32 = 5_000;
 const PERIODIC_REOPT_INTERVAL: Duration = Duration::from_secs(900);
-pub(crate) const FAILBACK_COOLDOWN_SECS: u64 = 600;
-pub(crate) const FAILBACK_RECOVERY_STREAK: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PathBreaker {
@@ -129,7 +126,7 @@ impl GuardSupervisor {
                 tokio::select! {
                     () = coordinator_token.cancelled() => return,
                     () = tokio::time::sleep(next_sleep) => {
-                        let active_now = coordinator_engine.refresh_dynamic_active_set().await;
+                        let active_now: Vec<String> = coordinator_engine.refresh_dynamic_active_set().await.into_iter().collect();
                         let do_rank = last_rank.elapsed() >= rank_interval;
                         if do_rank {
                             last_rank = tokio::time::Instant::now();
@@ -138,19 +135,34 @@ impl GuardSupervisor {
                         if do_reopt {
                             last_reopt = tokio::time::Instant::now();
                         }
-                        let mut any_pending_failure = false;
+                        // Fast liveness track: probe active exits concurrently without waiting for slow quality jobs.
+                        let pending: Vec<bool> = stream::iter(active_now.iter().cloned())
+                            .map(|exit_id| {
+                                let eng = Arc::clone(&coordinator_engine);
+                                async move {
+                                    let _ = eng.tick_exit(&exit_id).await;
+                                    eng.has_pending_failure(&exit_id).await
+                                }
+                            })
+                            .buffer_unordered(8)
+                            .collect()
+                            .await;
+                        let any_pending_failure = pending.into_iter().any(|p| p);
+
                         for exit_id in active_now {
-                            let _ = coordinator_engine.tick_exit(&exit_id).await;
-                            if coordinator_engine.has_pending_failure(&exit_id).await {
-                                any_pending_failure = true;
-                            }
-                            if do_rank {
-                                let _ = coordinator_engine.rank_tick_exit(&exit_id).await;
-                            }
-                            if do_reopt {
-                                let _ = coordinator_engine.reoptimize_exit_rtt(&exit_id, &coordinator_token).await;
+                            let need_rank = do_rank || coordinator_engine.needs_immediate_rank(&exit_id).await;
+                            if need_rank || do_reopt {
+                                spawn_quality_worker(
+                                    Arc::clone(&coordinator_engine),
+                                    exit_id,
+                                    need_rank,
+                                    do_reopt,
+                                    coordinator_token.child_token(),
+                                )
+                                .await;
                             }
                         }
+
                         next_sleep = if any_pending_failure {
                             fast_confirm_delay
                         } else {
@@ -169,6 +181,40 @@ impl GuardSupervisor {
             prev.cancel();
         }
     }
+}
+
+async fn spawn_quality_worker<G: MihomoGateway + 'static, C: Clock + 'static>(
+    engine: Arc<ExitGuardEngine<G, C>>,
+    exit_id: String,
+    do_rank: bool,
+    do_reopt: bool,
+    token: CancellationToken,
+) {
+    let flag = engine.in_flight_quality.read().await.get(&exit_id).cloned();
+    let Some(flag) = flag else {
+        return;
+    };
+    if flag
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tokio::spawn(async move {
+        struct ResetFlag(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for ResetFlag {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetFlag(flag);
+        if do_rank && !token.is_cancelled() {
+            let _ = engine.rank_tick_exit(&exit_id).await;
+        }
+        if do_reopt && !token.is_cancelled() {
+            let _ = engine.reoptimize_exit_rtt(&exit_id, &token).await;
+        }
+    });
 }
 
 pub(crate) fn trip_breakers(state: &mut ExitGuardState, active: &CompiledPath, now: u64) {
@@ -237,98 +283,4 @@ pub(crate) fn running_state(path: &CompiledPath, degraded: bool) -> ExitRuntimeS
             active_path_obj: path.obj_name.clone(),
         },
     }
-}
-
-pub(crate) async fn diagnose_distinct_entry_fault<G: MihomoGateway>(
-    gateway: &G,
-    relay_probes: &[(String, String)],
-    target_url: &str,
-) -> FreezeReason {
-    let mut probed_domains = HashSet::new();
-    let mut probed_count = 0usize;
-    for (domain, proxy_name) in relay_probes {
-        if !probed_domains.insert(domain.as_str()) {
-            continue;
-        }
-        probed_count += 1;
-        if gateway
-            .delay_proxy(proxy_name, target_url, PROBE_TIMEOUT_MS)
-            .await
-            .is_ok()
-        {
-            return FreezeReason::ExitUnreachable;
-        }
-        if probed_count >= 2 {
-            break;
-        }
-    }
-    FreezeReason::NetworkOrRelayDown
-}
-
-pub(crate) async fn try_recover_manual_primary<G: MihomoGateway>(
-    gateway: &G,
-    state: &mut ExitGuardState,
-    probe: &ProbeSettings,
-    target_url: &str,
-    now: u64,
-) -> Result<(), ChainError> {
-    let cooldown_until = state
-        .last_failover_ts
-        .unwrap_or(0)
-        .saturating_add(FAILBACK_COOLDOWN_SECS);
-    if now < cooldown_until {
-        return Ok(());
-    }
-    let Some((target_idx, target_path, is_primary)) = crate::state_sync::select_failback_target(state, now) else {
-        return Ok(());
-    };
-
-    if gateway
-        .delay_proxy(&target_path.obj_name, target_url, PROBE_TIMEOUT_MS)
-        .await
-        .is_err()
-    {
-        state.primary_recovery_streak = 0;
-        trip_breakers(state, &target_path, now);
-        return Ok(());
-    }
-
-    state.primary_recovery_streak = state.primary_recovery_streak.saturating_add(1);
-    if state.primary_recovery_streak < FAILBACK_RECOVERY_STREAK {
-        return Ok(());
-    }
-
-    if let Some(baseline) = &state.telemetry.baseline_exit_ip {
-        let Ok(observed) = gateway.fetch_exit_ip(&target_path.obj_name, &probe.ip_echo_url).await else {
-            state.primary_recovery_streak = 0;
-            return Ok(());
-        };
-        state.telemetry.observed_exit_ip = Some(observed.clone());
-        if observed != *baseline {
-            state.primary_recovery_streak = 0;
-            state.telemetry.state = ExitRuntimeState::Frozen {
-                reason: FreezeReason::IpDrift {
-                    baseline_ip: baseline.clone(),
-                    observed_ip: observed,
-                },
-            };
-            state.telemetry.message = Some("Detected exit IP drift during manual failback; frozen".to_owned());
-            return Ok(());
-        }
-    }
-
-    gateway
-        .select_group_proxy(&state.info.selector_group, &target_path.obj_name)
-        .await?;
-    state.active_path_idx = target_idx;
-    state.primary_recovery_streak = 0;
-    let degraded = is_manual_degraded(&state.info.paths, &target_path);
-    apply_active_path_meta(&mut state.telemetry, &target_path);
-    state.telemetry.state = running_state(&target_path, degraded);
-    state.telemetry.message = Some(if is_primary {
-        "Manual primary path recovered (3 consecutive checks); switched back".to_owned()
-    } else {
-        "Manual custom route recovered (3 consecutive checks); switched back".to_owned()
-    });
-    Ok(())
 }

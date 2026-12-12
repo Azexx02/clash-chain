@@ -206,7 +206,9 @@ pub async fn save_workbench_boards(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_active_connections_audit() -> CmdResult<Vec<ConnectionAuditItem>> {
-    let snapshot = ChainRuntimeService::global().snapshot().await.stringify_err()?;
+    let runtime = ChainRuntimeService::global();
+    let snapshot = runtime.snapshot().await.stringify_err()?;
+    let rule_index = runtime.last_rule_index().await;
     let connections = Handle::mihomo().get_connections().await.stringify_err()?;
     let exit_names: HashMap<&str, &str> = snapshot
         .workspace
@@ -214,21 +216,34 @@ pub async fn get_active_connections_audit() -> CmdResult<Vec<ConnectionAuditItem
         .iter()
         .map(|e| (e.id.as_str(), e.display_name.as_str()))
         .collect();
+    let (group_labels, ruleset_names) = super::chain_rules::build_audit_label_maps(&snapshot);
 
     let mut os_index = None;
-    let items = connections
+    Ok(connections
         .connections
         .unwrap_or_default()
         .into_iter()
-        .map(|conn| map_connection_audit(conn, &snapshot, &exit_names, &mut os_index))
-        .collect();
-    Ok(items)
+        .map(|c| {
+            map_connection_audit(
+                c,
+                &snapshot,
+                &exit_names,
+                &group_labels,
+                &ruleset_names,
+                rule_index.as_ref(),
+                &mut os_index,
+            )
+        })
+        .collect())
 }
 
 fn map_connection_audit(
     conn: Connection,
     snapshot: &ChainSnapshotView,
     exit_names: &HashMap<&str, &str>,
+    group_labels: &HashMap<String, String>,
+    ruleset_names: &HashMap<String, String>,
+    rule_index: Option<&chain_outbound::CompiledRuleIndex>,
     os_index: &mut Option<OsSocketProcessIndex>,
 ) -> ConnectionAuditItem {
     let resolved_process = resolve_connection_process(&conn, os_index);
@@ -241,6 +256,8 @@ fn map_connection_audit(
         exit_names
             .get(exit_id)
             .map_or_else(|| format!("🔒 {exit_id}"), |name| format!("🔒 {name}"))
+    } else if let Some(label) = conn.chains.iter().find_map(|c| group_labels.get(c).cloned()) {
+        label
     } else {
         conn.chains.first().cloned().unwrap_or_else(|| "DIRECT".to_owned())
     };
@@ -249,7 +266,15 @@ fn map_connection_audit(
         .and_then(|id| snapshot.telemetry.get(id))
         .and_then(|t| t.observed_exit_ip.clone());
 
-    let matched_layer = classify_matched_layer(&conn, &resolved_process.name, snapshot);
+    let matched_layer = classify_matched_layer(&conn, &resolved_process.name, snapshot, rule_index);
+    let rule_payload = if conn.rule.eq_ignore_ascii_case("RuleSet") {
+        ruleset_names
+            .get(conn.rule_payload.trim())
+            .cloned()
+            .unwrap_or(conn.rule_payload)
+    } else {
+        conn.rule_payload
+    };
     let host = if conn.metadata.host.is_empty() {
         conn.metadata.destination_ip.clone()
     } else {
@@ -268,7 +293,7 @@ fn map_connection_audit(
         network: conn.metadata.network.as_str().to_owned(),
         matched_layer,
         rule: conn.rule,
-        rule_payload: conn.rule_payload,
+        rule_payload,
         outbound_label,
         chain_exit_id,
         observed_exit_ip,
@@ -277,12 +302,20 @@ fn map_connection_audit(
     }
 }
 
-fn classify_matched_layer(conn: &Connection, resolved_process: &str, snapshot: &ChainSnapshotView) -> String {
+fn classify_matched_layer(
+    conn: &Connection,
+    resolved_process: &str,
+    snapshot: &ChainSnapshotView,
+    rule_index: Option<&chain_outbound::CompiledRuleIndex>,
+) -> String {
     if snapshot.workspace.routing.mode == RoutingMode::Global {
         return "global".to_owned();
     }
     if conn.rule == "Match" {
         return "layer3_default".to_owned();
+    }
+    if let Some(layer) = rule_index.and_then(|idx| idx.classify(&conn.rule, &conn.rule_payload)) {
+        return layer.to_owned();
     }
     if (conn.chains.iter().any(|c| c == "DIRECT") && conn.rule_payload.contains("/8"))
         || conn.rule_payload.contains("192.168.")
@@ -299,7 +332,7 @@ fn classify_matched_layer(conn: &Connection, resolved_process: &str, snapshot: &
             ClaimMatch::Process(p) => p.eq_ignore_ascii_case(resolved_process),
             ClaimMatch::Domain(d) => conn.rule_payload.contains(d.as_str()) || conn.metadata.host.contains(d.as_str()),
             ClaimMatch::Ip(ip) => conn.rule_payload.contains(ip.as_str()),
-            ClaimMatch::ServicePack(_) => conn.rule == "DomainSuffix",
+            ClaimMatch::ServicePack(_) => false,
         });
     if hit_claim {
         return "layer1_claim".to_owned();

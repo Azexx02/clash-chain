@@ -1,9 +1,9 @@
 use crate::config::{Config, IProfiles};
 use crate::core::CoreManager;
 use crate::core::chain_gateway::{
-    TauriMihomoGateway, allocate_probe_port, load_asset_pool, persist_clash_mode_setting, persist_workspace,
-    sync_mihomo_desired_selections,
+    TauriMihomoGateway, load_asset_pool, persist_clash_mode_setting, persist_workspace, sync_mihomo_desired_selections,
 };
+use crate::core::chain_probe_pool::{PROBE_SLOT_COUNT, allocate_probe_ports};
 use crate::core::chain_scan::ScanRegistry;
 use crate::core::manager::RunningMode;
 use crate::core::notify::{Refresh, announce, handle::Handle};
@@ -12,8 +12,9 @@ use crate::singleton;
 use anyhow::Result;
 use chain_outbound::{
     AssetPool, BudgetStatusView, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput,
-    CompileAlert, ExitGuardEngine, ExitTelemetry, GlobalBypassWarning, GuardSupervisor, OutboundTarget, ProbeSettings,
-    RoutingMode, SubscriptionSummary, SystemClock, compile_workspace, rebind_workspace, validate_exit_dag_with_pool,
+    CompileAlert, CompilePathHints, ExitGuardEngine, ExitTelemetry, GlobalBypassWarning, GuardSupervisor,
+    OutboundTarget, ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_workspace_with_hints,
+    rebind_workspace, validate_exit_dag_with_pool,
 };
 use clash_verge_logging::{Type, logging, logging_error};
 use serde_yaml_ng::Mapping;
@@ -36,7 +37,7 @@ pub struct ChainSnapshotView {
 }
 
 pub struct ChainRuntimeService {
-    probe_port: u16,
+    probe_ports: Vec<u16>,
     pub(crate) workspace: RwLock<ChainWorkspaceConfig>,
     pub(crate) asset_pool: RwLock<AssetPool>,
     pub(crate) last_compilation: RwLock<Option<CompilationOutput>>,
@@ -49,12 +50,12 @@ pub struct ChainRuntimeService {
 
 impl ChainRuntimeService {
     fn new() -> Self {
-        let probe_port = allocate_probe_port();
-        let gateway = Arc::new(TauriMihomoGateway::new(probe_port));
+        let probe_ports = allocate_probe_ports(PROBE_SLOT_COUNT);
+        let gateway = Arc::new(TauriMihomoGateway::new(&probe_ports));
         let clock = Arc::new(SystemClock);
         let guard = Arc::new(ExitGuardEngine::new(gateway, clock, ProbeSettings::default()));
         Self {
-            probe_port,
+            probe_ports,
             workspace: RwLock::new(ChainWorkspaceConfig::default()),
             asset_pool: RwLock::new(AssetPool::default()),
             last_compilation: RwLock::new(None),
@@ -106,7 +107,8 @@ impl ChainRuntimeService {
         let pool = load_asset_pool(profiles).await?;
         let mut workspace = self.workspace.read().await.clone();
         let mut alerts = rebind_workspace(&mut workspace, &pool);
-        let mut compiled = compile_workspace(&workspace, &pool, self.probe_port)?;
+        let hints = self.guard.export_compile_hints().await;
+        let mut compiled = compile_workspace_with_hints(&workspace, &pool, &self.probe_ports, &hints)?;
         alerts.extend(compiled.alerts);
         compiled.alerts = alerts;
         chain_outbound::overlay_compiled_mapping(&mut base, &compiled.config, custom_dns);
@@ -192,12 +194,12 @@ impl ChainRuntimeService {
         let (active_exit_ids, alerts, global_bypass_warning) = compiled.map_or_else(
             || (Vec::new(), Vec::new(), None),
             |c| {
-                let ids: Vec<String> = if active_from_guard.is_empty() {
-                    c.active_exit_ids.into_iter().collect()
+                let ids = if active_from_guard.is_empty() {
+                    c.active_exit_ids
                 } else {
-                    active_from_guard.into_iter().collect()
+                    active_from_guard
                 };
-                (ids, c.alerts, c.global_bypass_warning)
+                (ids.into_iter().collect(), c.alerts, c.global_bypass_warning)
             },
         );
 
@@ -208,7 +210,7 @@ impl ChainRuntimeService {
             telemetry,
             alerts,
             global_bypass_warning,
-            probe_port: self.probe_port,
+            probe_port: self.probe_ports.first().copied().unwrap_or(17899),
             budget,
         })
     }
@@ -264,10 +266,12 @@ impl ChainRuntimeService {
                 board.clone()
             });
             if let Some(board) = &synced_board {
-                for sibling in &mut ws.chain_exits {
-                    if sibling.board_id == exit.board_id && sibling.id != exit.id {
-                        board.sync_to_exit(sibling);
-                    }
+                for sibling in ws
+                    .chain_exits
+                    .iter_mut()
+                    .filter(|s| s.board_id == exit.board_id && s.id != exit.id)
+                {
+                    board.sync_to_exit(sibling);
                 }
             }
             if let Some(slot) = ws.chain_exits.iter_mut().find(|e| e.id == exit.id) {
@@ -280,29 +284,13 @@ impl ChainRuntimeService {
         .await
     }
 
-    pub async fn delete_exit(&self, exit_id: &str) -> Result<ChainSnapshotView> {
-        self.mutate_workspace(|ws| {
-            let before = ws.chain_exits.len();
-            ws.chain_exits.retain(|e| e.id != exit_id);
-            if ws.chain_exits.len() == before {
-                anyhow::bail!("chain exit '{exit_id}' not found");
-            }
-            if matches!(&ws.routing.default_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
-                ws.routing.default_outbound = OutboundTarget::Direct;
-            }
-            if matches!(&ws.routing.global_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
-                ws.routing.global_outbound = OutboundTarget::Direct;
-            }
-            Ok(())
-        })
-        .await
-    }
-
     pub async fn toggle_exit_pause(&self, exit_id: &str, paused: bool) -> Result<ChainSnapshotView> {
         self.mutate_workspace(|ws| {
-            let Some(exit) = ws.chain_exits.iter_mut().find(|e| e.id == exit_id) else {
-                anyhow::bail!("chain exit '{exit_id}' not found");
-            };
+            let exit = ws
+                .chain_exits
+                .iter_mut()
+                .find(|e| e.id == exit_id)
+                .ok_or_else(|| anyhow::anyhow!("chain exit '{exit_id}' not found"))?;
             exit.paused = paused;
             Ok(())
         })
@@ -318,7 +306,7 @@ impl ChainRuntimeService {
         let prev_pool = self.asset_pool.read().await.clone();
         let mut candidate = prev_workspace.clone();
         f(&mut candidate)?;
-        let _ = compile_workspace(&candidate, &pool, self.probe_port)?;
+        let _ = compile_workspace_with_hints(&candidate, &pool, &self.probe_ports, &CompilePathHints::default())?;
 
         persist_workspace(&candidate).await?;
         *self.asset_pool.write().await = pool;
@@ -334,7 +322,8 @@ impl ChainRuntimeService {
         let pool = load_asset_pool(&profiles).await?;
         let mut ws = self.workspace.read().await.clone();
         let mut alerts = rebind_workspace(&mut ws, &pool);
-        let mut compiled = compile_workspace(&ws, &pool, self.probe_port)?;
+        let hints = self.guard.export_compile_hints().await;
+        let mut compiled = compile_workspace_with_hints(&ws, &pool, &self.probe_ports, &hints)?;
         alerts.extend(compiled.alerts);
         compiled.alerts = alerts;
 
