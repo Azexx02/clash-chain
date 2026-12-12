@@ -31,7 +31,7 @@ In workflows requiring a strictly pinned exit IP (e.g., residential or static ex
 
 ---
 
-## Core Features (v1.2)
+## Core Features (v1.1)
 
 - **Fixed-Exit Boundary & Fail-Closed Protection**
   - Compiles every fixed exit into an isolated managed selector (`_co.<exitId>.sel`) that never drifts across exit endpoints.
