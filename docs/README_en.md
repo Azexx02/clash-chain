@@ -27,32 +27,36 @@ A fixed-exit chain-outbound proxy desktop client built with Tauri 2, Rust, and M
 
 **Clash Chain** builds upon the proven Rust runtime of [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) while introducing an independent `crates/chain-outbound` core engine and React workbench designed for **fixed exit IPs with resilient, automatically optimized upstream relay paths**.
 
-In workflows requiring a strictly pinned exit IP (e.g., residential or static exit endpoints), users need the terminal exit identity locked while transparently adapting upstream relay hops (`0-hop direct`, `1-hop relay`, or `2-hop tiered relay`) around transit congestion or entry disruptions. Clash Chain handles multi-subscription fusion, DAG topology validation, three-layer routing compilation, concurrent progressive probing, periodic RTT re-optimization, L3 history priors, and daily probe-budget governance directly in Rust.
+In workflows requiring a strictly pinned exit IP (e.g., residential or static exit endpoints), users need the terminal exit identity locked while transparently adapting upstream relay hops (`0-hop direct`, `1-hop relay`, or `2-hop tiered relay`) around transit congestion or entry disruptions. Clash Chain handles multi-subscription fusion, DAG topology validation, deterministic routing compilation, 4-slot concurrent probing, multi-wave failover rescue, periodic RTT re-optimization, L3 history priors, and daily probe-budget governance directly in Rust.
 
 ---
 
-## Core Features (v1.0)
+## Core Features (v1.2)
 
 - **Fixed-Exit Boundary & Fail-Closed Protection**
   - Compiles every fixed exit into an isolated managed selector (`_co.<exitId>.sel`) that never drifts across exit endpoints.
-  - Enforces strict `Fail-Closed` (`REJECT`) when a Layer 1 locked fixed exit is missing or offline, with support for locking fixed exits, regular nodes, and custom proxy groups.
-  - Verifies exit IP before switching paths and immediately transitions to `Frozen` on baseline IP drift.
+  - **Pinned Rules** support matching domains, IP-CIDR ranges, **live OS process picker / executable file browser**, and preset service packs → fixed exits, custom groups, subscription split groups, regular nodes, or `REJECT`, enforcing `Fail-Closed` leak protection by default.
+  - Verifies exit IP before switching paths and transitions to `Frozen` on confirmed exit-side outage or baseline exit IP drift.
 - **Read-Only Multi-Subscription Pool, Fingerprint Rebinding & Two-Tier Exclusion**
-  - Keeps external subscriptions read-only while letting users exclude/restore unwanted nodes per subscription and create reusable custom proxy groups (`select` / `url-test` / `fallback`).
+  - Keeps external subscriptions read-only while letting users exclude/restore unwanted nodes per subscription and create reusable custom proxy groups (`select` / `url-test` / `fallback` / `load-balance`).
   - Separates subscription-pool exclusions (hides across Home, pool drawer, and new custom groups) from workbench-pool exclusions (only affects newly dropped packages on the canvas).
   - Rebinds renamed nodes transparently via protocol + endpoint + credential fingerprints.
-- **Topology Groups & Interactive Swimlane DAG Workbench**
+- **Topology Groups, Swimlane DAG Workbench & Live Telemetry**
   - Manage multiple **Topology Groups** with shared relay pools and upstream segments, supporting per-exit unified vs 2-tier split relay lanes.
-  - 4-way smart handles with semantic route encoding: **Gold = Priority**, **Blue = Custom**, **Green = Auto Select** (animated dashed = currently active route, solid = standby manual route), plus live active-route RTT badges in both the canvas toolbar and exit cards.
-  - Drag whole subscriptions, policy groups, or physical nodes into relay lanes; expand/collapse packages inline, allow uncapped 1-hop competition across package members, and prevent internal 2-hop loops or `a -> a` duplicates.
-- **Clean Three-Layer Deterministic Routing Pipeline (Mode 2A)**
-  - **Layer 1**: High-priority claims (domain / IP-CIDR / process / service pack → fixed exit, custom proxy group, regular node, or `REJECT`).
-  - **Layer 2**: Built-in editable routing engine (`GEOSITE:CN` + `GEOIP:CN` modal editor + custom Direct/Reject rules), stripping third-party `dns:` sections and emitting clean managed `redir-host` DNS.
-  - **Layer 3**: Parity Home outbound switcher (`ChainExit` / `CustomGroup` / `RegularNode` / `DIRECT`) and native `mode: global` isolation with Layer 1 bypass banners.
-- **Parallel Progressive Startup Probe, Periodic Re-Optimization & L1–L3 Intelligence**
-  - **Fast Startup Convergence & Periodic Re-Opt**: Probes all healthy canvas exits in parallel (concurrency 16, 2000ms timeout, deprioritizing `127.0.0.1` loopback info nodes), applying faster winners progressively as results arrive, and periodically checking active exits for `>= 20ms` & `>= 20%` RTT improvements.
-  - **L1 Two-Stage Funnel Scan & Fault Attribution**: Stage 0/1 HTTP 204 screening with dead-hop & `Detour` pruning (plus bridge-bypass exceptions) and Stage 2 Top-12 TTFB-stripped streaming throughput + IP verification; resident Guard isolates `RelayEntry` vs `ExitUnreachable` faults and smoothly fails back degraded priority routes.
-  - **L2/L3 Budget Ledger, History Priors & Bottleneck Attribution**: Dynamic active-set sleep (`Dormant` = zero probes), UTC-resetting `50 MB/exit` + `80 MB/global` daily probe caps, `TimeSlot × envFingerprint` EWMA history priors, cross-entry exit bottleneck detection, opportunistic drawer latency probing, and live connection ownership auditing.
+  - 4-way smart handles with semantic route encoding: **Gold = Priority**, **Blue = Custom**, **Green = Auto Select** (animated dashed = currently active route, solid = standby manual route), plus live active-route RTT badges in the canvas toolbar and exit cards.
+  - **Home Dashboard & OS Process Auditing**: Live IP info card, 1-minute real-time core memory & traffic chart, and a multi-stage connection ownership audit table backed by live OS process lookup.
+- **Deterministic Routing Engine: Pinned Rules → Routine Rules → Default Outbound**
+  - **Pinned Rules**: Highest priority with process picker support (`list_running_processes` / executable file picker) and `Fail-Closed` / `Fail-Open` control.
+  - **Routine Rules**: Compiled in 4 deterministic phases (**Reject → Direct → Proxy Split → Domain-Only CN Fallback**):
+    - **Base Rules**: Domain-only preset domestic direct rules (no `GEOIP,CN` false-direct), editable line-by-line with a dedicated **Quick Add** dialog targeting `DIRECT`, `REJECT`, fixed exits, custom groups, subscription groups, or regular nodes plus the Process Picker;
+    - **Rule Sets**: Native Mihomo `rule-providers` with curated MetaCubeX `.mrs` catalog + custom URLs, scheduled updates, and manual refresh;
+    - **Subscription Rules**: Safe opt-in extraction of direct, reject, and split-group rules from imported subscriptions (off by default) with a filterable preview dialog;
+    - **Custom Direct / Reject** + clean managed `redir-host` DNS (stripping third-party `dns:` sections, preserving optional custom DNS YAML overrides).
+  - **Home, Tray & Global Isolation**: Parity Home & Tray switcher for fixed exits, custom proxy groups, regular nodes, and direct; `mode: global` isolates Pinned Rules with a clear bypass alert banner.
+- **4-Slot Parallel Probe Pool, Route-Selection Upgrades & Multi-Wave Failover Rescue**
+  - **4-Slot Concurrent Probing & Fast Convergence**: Probes healthy exits and candidates in parallel across dedicated probe slots (deprioritizing `127.0.0.1` loopback placeholders), combining entry-domain clustering/bandit sampling, L3 prior ordering, early-stop convergence, and periodic 15-minute RTT re-optimization (`>= 20ms` & `>= 20%`).
+  - **Multi-Wave Diverse Failover Rescue**: When a path becomes unreachable, sweeps across distinct entry domains and broader candidate waves to switch onto a healthy reachable route before freezing, reserving `Frozen` for verified exit-side failure or baseline exit IP drift.
+  - **L1–L3 Intelligence**: Smart Stage 0 skipping, Stage 2 TTFB-stripped streaming throughput verification, UTC-resetting `50 MB/exit` + `80 MB/global` daily probe budget caps, `TimeSlot × envFingerprint` EWMA history priors with network-level timezone anchoring, and cross-entry exit bottleneck detection.
 
 ---
 
