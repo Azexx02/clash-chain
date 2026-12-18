@@ -2,7 +2,7 @@
 
 use chain_outbound::model::{
     ChainExitConfig, ChainWorkspaceConfig, DirectToExitPolicy, GraphEndpoint, ManualEdgePriority, ManualGraphEdge,
-    ManualRouteConfig, RelayPoolConfig, RelaySourceItem, RelayTierMode,
+    ManualPathMode, ManualPathSpec, ManualRouteConfig, RelayPoolConfig, RelaySourceItem, RelayTierMode,
 };
 use chain_outbound::{AssetPool, PathOrigin, compile_workspace, validate_exit_dag_with_pool};
 
@@ -285,4 +285,259 @@ fn priority_manual_edges_precede_backup_manual_edges() {
             .iter()
             .any(|p| p.hops == vec![a.clone()] && p.origin == PathOrigin::ManualBackup)
     );
+}
+
+fn edge(id: &str, from: GraphEndpoint, to: GraphEndpoint, priority: ManualEdgePriority) -> ManualGraphEdge {
+    ManualGraphEdge {
+        id: id.to_owned(),
+        from,
+        to,
+        source_handle: None,
+        target_handle: None,
+        priority,
+    }
+}
+
+#[test]
+fn max_hops_3_compiles_and_emits_chained_dialer_proxies() {
+    let pool = pool();
+    let sub = pool.subscription("s1").unwrap();
+    let a = sub.nodes[0].to_node_ref();
+    let b = sub.nodes[1].to_node_ref();
+    let c = sub.nodes[2].to_node_ref();
+    let exit_node = sub.nodes[3].to_node_ref();
+
+    let relay_pool = RelayPoolConfig {
+        tier_mode: RelayTierMode::Unified,
+        tier1_sources: vec![
+            RelaySourceItem::Node { node: a.clone() },
+            RelaySourceItem::Node { node: b.clone() },
+            RelaySourceItem::Node { node: c.clone() },
+        ],
+        max_hops: 3,
+        ..RelayPoolConfig::default()
+    };
+
+    let exit_anchored = ChainExitConfig {
+        id: "exit_3hop".to_owned(),
+        display_name: "US-3Hop".to_owned(),
+        exit_node: exit_node.clone(),
+        direct_to_exit: DirectToExitPolicy::Off,
+        relay_pool: relay_pool.clone(),
+        manual_route: ManualRouteConfig {
+            edges: vec![
+                edge(
+                    "e1",
+                    GraphEndpoint::Local,
+                    GraphEndpoint::Node { node: a.clone() },
+                    ManualEdgePriority::Priority,
+                ),
+                edge(
+                    "e2",
+                    GraphEndpoint::Node { node: a.clone() },
+                    GraphEndpoint::Node { node: b.clone() },
+                    ManualEdgePriority::Priority,
+                ),
+                edge(
+                    "e3",
+                    GraphEndpoint::Node { node: b.clone() },
+                    GraphEndpoint::Node { node: c.clone() },
+                    ManualEdgePriority::Priority,
+                ),
+                edge(
+                    "e4",
+                    GraphEndpoint::Node { node: c.clone() },
+                    GraphEndpoint::Exit,
+                    ManualEdgePriority::Priority,
+                ),
+            ],
+            strict_manual_only: true,
+            ..ManualRouteConfig::default()
+        },
+        ..ChainExitConfig::default()
+    };
+    assert!(validate_exit_dag_with_pool(&exit_anchored, &pool).is_ok());
+
+    let out = compile_workspace(
+        &ChainWorkspaceConfig {
+            chain_exits: vec![exit_anchored],
+            ..ChainWorkspaceConfig::default()
+        },
+        &pool,
+        17899,
+    )
+    .unwrap();
+    let info = &out.compiled_exits["exit_3hop"];
+    assert_eq!(info.paths.len(), 1);
+    let path = &info.paths[0];
+    assert_eq!(path.hops, vec![a.clone(), b.clone(), c.clone()]);
+    assert_eq!(path.helper_obj_names.len(), 2);
+
+    let proxies = out.config["proxies"].as_sequence().unwrap();
+    let dialer_of = |name: &str| -> String {
+        proxies
+            .iter()
+            .find(|p| p["name"].as_str() == Some(name))
+            .and_then(|p| p["dialer-proxy"].as_str())
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(dialer_of(&path.obj_name), path.helper_obj_names[1]);
+    assert_eq!(dialer_of(&path.helper_obj_names[1]), path.helper_obj_names[0]);
+    assert_eq!(
+        dialer_of(&path.helper_obj_names[0]),
+        info.relay_proxy_map[&(a.source_id.clone(), a.fingerprint.clone())]
+    );
+
+    let exit_coupled = ChainExitConfig {
+        id: "exit_3hop_coupled".to_owned(),
+        display_name: "US-3Hop-Coupled".to_owned(),
+        exit_node,
+        direct_to_exit: DirectToExitPolicy::Off,
+        relay_pool,
+        manual_route: ManualRouteConfig {
+            edges: vec![
+                edge(
+                    "c1",
+                    GraphEndpoint::Node { node: a.clone() },
+                    GraphEndpoint::Node { node: b.clone() },
+                    ManualEdgePriority::Priority,
+                ),
+                edge(
+                    "c2",
+                    GraphEndpoint::Node { node: b.clone() },
+                    GraphEndpoint::Node { node: c.clone() },
+                    ManualEdgePriority::Priority,
+                ),
+            ],
+            strict_manual_only: true,
+            ..ManualRouteConfig::default()
+        },
+        ..ChainExitConfig::default()
+    };
+    let out_coupled = compile_workspace(
+        &ChainWorkspaceConfig {
+            chain_exits: vec![exit_coupled],
+            ..ChainWorkspaceConfig::default()
+        },
+        &pool,
+        17899,
+    )
+    .unwrap();
+    let expected = vec![a, b, c];
+    assert!(
+        out_coupled.compiled_exits["exit_3hop_coupled"]
+            .paths
+            .iter()
+            .any(|p| p.hops == expected)
+    );
+}
+
+#[test]
+fn max_hops_1_suppresses_2hop_auto_and_paired_manual() {
+    let pool = pool();
+    let sub = pool.subscription("s1").unwrap();
+    let a = sub.nodes[0].to_node_ref();
+    let b = sub.nodes[1].to_node_ref();
+    let exit_node = sub.nodes[3].to_node_ref();
+    let relay_pool = RelayPoolConfig {
+        tier_mode: RelayTierMode::Unified,
+        tier1_sources: vec![
+            RelaySourceItem::Node { node: a.clone() },
+            RelaySourceItem::Node { node: b.clone() },
+        ],
+        max_hops: 1,
+        ..RelayPoolConfig::default()
+    };
+
+    // Anchored entry without exit edge + auto pool enabled -> 1-hop only.
+    let exit_entry = ChainExitConfig {
+        id: "exit_1hop".to_owned(),
+        display_name: "US-1Hop".to_owned(),
+        exit_node: exit_node.clone(),
+        direct_to_exit: DirectToExitPolicy::Off,
+        relay_pool: relay_pool.clone(),
+        manual_route: ManualRouteConfig {
+            edges: vec![edge(
+                "e1",
+                GraphEndpoint::Local,
+                GraphEndpoint::Node { node: a.clone() },
+                ManualEdgePriority::Priority,
+            )],
+            strict_manual_only: false,
+            ..ManualRouteConfig::default()
+        },
+        ..ChainExitConfig::default()
+    };
+    let out1 = compile_workspace(
+        &ChainWorkspaceConfig {
+            chain_exits: vec![exit_entry],
+            ..ChainWorkspaceConfig::default()
+        },
+        &pool,
+        17899,
+    )
+    .unwrap();
+    let paths1 = &out1.compiled_exits["exit_1hop"].paths;
+    assert!(paths1.iter().all(|p| p.hops.len() <= 1));
+    assert!(
+        paths1
+            .iter()
+            .any(|p| p.hops == vec![a.clone()] && p.origin == PathOrigin::ManualPrimary)
+    );
+
+    // Separate entry + exit anchor with max_hops = 1 must not pair into 2-hop [A, B].
+    let exit_split_anchors = ChainExitConfig {
+        id: "exit_1hop_split".to_owned(),
+        display_name: "US-1Hop-Split".to_owned(),
+        exit_node: exit_node.clone(),
+        direct_to_exit: DirectToExitPolicy::Off,
+        relay_pool: relay_pool.clone(),
+        manual_route: ManualRouteConfig {
+            edges: vec![
+                edge(
+                    "e1",
+                    GraphEndpoint::Local,
+                    GraphEndpoint::Node { node: a.clone() },
+                    ManualEdgePriority::Priority,
+                ),
+                edge(
+                    "e2",
+                    GraphEndpoint::Node { node: b.clone() },
+                    GraphEndpoint::Exit,
+                    ManualEdgePriority::Priority,
+                ),
+            ],
+            strict_manual_only: true,
+            ..ManualRouteConfig::default()
+        },
+        ..ChainExitConfig::default()
+    };
+    let out2 = compile_workspace(
+        &ChainWorkspaceConfig {
+            chain_exits: vec![exit_split_anchors],
+            ..ChainWorkspaceConfig::default()
+        },
+        &pool,
+        17899,
+    )
+    .unwrap();
+    assert!(out2.compiled_exits["exit_1hop_split"].paths.is_empty());
+
+    // Legacy ManualPathMode::Exact with 2 hops is rejected when max_hops = 1.
+    let legacy_2hop = ChainExitConfig {
+        id: "exit_legacy_1hop".to_owned(),
+        display_name: "US-Legacy".to_owned(),
+        exit_node,
+        relay_pool,
+        manual_route: ManualRouteConfig {
+            primary: Some(ManualPathSpec {
+                hops: vec![a, b],
+                mode: ManualPathMode::Exact,
+            }),
+            ..ManualRouteConfig::default()
+        },
+        ..ChainExitConfig::default()
+    };
+    assert!(validate_exit_dag_with_pool(&legacy_2hop, &pool).is_err());
 }

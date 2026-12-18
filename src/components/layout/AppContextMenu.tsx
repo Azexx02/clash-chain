@@ -4,6 +4,8 @@ import {
   Copy,
   Maximize2,
   Minimize2,
+  PackagePlus,
+  Pencil,
   Plus,
   RefreshCw,
   Scissors,
@@ -121,6 +123,8 @@ export function AppContextMenu() {
           })
         } else if (edgeEl) {
           const rawIds = edgeEl.getAttribute('data-edge-ids') ?? ''
+          const ownerExitId =
+            edgeEl.getAttribute('data-owner-exit-id') || undefined
           const edgeIds = rawIds.split(',').filter(Boolean)
           if (edgeIds.length > 0) {
             entries.push(
@@ -132,6 +136,7 @@ export function AppContextMenu() {
                   dispatchWorkbenchCtxAction({
                     action: 'togglePriority',
                     edgeIds,
+                    ownerExitId,
                   }),
               },
               {
@@ -140,7 +145,11 @@ export function AppContextMenu() {
                 icon: Trash2,
                 danger: true,
                 onSelect: () =>
-                  dispatchWorkbenchCtxAction({ action: 'deleteEdge', edgeIds }),
+                  dispatchWorkbenchCtxAction({
+                    action: 'deleteEdge',
+                    edgeIds,
+                    ownerExitId,
+                  }),
               },
             )
           }
@@ -148,6 +157,9 @@ export function AppContextMenu() {
           const expandKey = relayEl.getAttribute('data-expand-key') ?? ''
           const tier = Number(relayEl.getAttribute('data-tier') ?? '1')
           const sourceKey = relayEl.getAttribute('data-source-key') ?? ''
+          const sourceKind = relayEl.getAttribute('data-source-kind') ?? ''
+          const canEditPkg =
+            relayEl.getAttribute('data-can-edit-pkg') === 'true'
           if (expandKey) {
             entries.push({
               id: 'toggle-expand',
@@ -157,6 +169,32 @@ export function AppContextMenu() {
                 dispatchWorkbenchCtxAction({
                   action: 'toggleExpand',
                   expandKey,
+                }),
+            })
+          }
+          if (canEditPkg && sourceKey) {
+            entries.push({
+              id: 'edit-custom-pkg',
+              label: t.ctxEditCustomPackage,
+              icon: Pencil,
+              onSelect: () =>
+                dispatchWorkbenchCtxAction({
+                  action: 'editCustomPackage',
+                  tier,
+                  sourceKey,
+                }),
+            })
+          }
+          if (sourceKind && sourceKind !== 'node' && sourceKey) {
+            entries.push({
+              id: 'duplicate-relay',
+              label: t.ctxDuplicatePackage,
+              icon: Copy,
+              onSelect: () =>
+                dispatchWorkbenchCtxAction({
+                  action: 'duplicateRelay',
+                  tier,
+                  sourceKey,
                 }),
             })
           }
@@ -194,6 +232,13 @@ export function AppContextMenu() {
               icon: Minimize2,
               onSelect: () =>
                 dispatchWorkbenchCtxAction({ action: 'collapseAll' }),
+            },
+            {
+              id: 'new-custom-pkg',
+              label: t.ctxNewCustomPackage,
+              icon: PackagePlus,
+              onSelect: () =>
+                dispatchWorkbenchCtxAction({ action: 'newCustomPackage' }),
             },
             {
               id: 'new-board',

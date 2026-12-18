@@ -145,6 +145,7 @@ export function RouteEdge({
         <div
           data-ctx={isManual ? 'edge' : undefined}
           data-edge-ids={isManual ? edgeIds.join(',') : undefined}
+          data-owner-exit-id={isManual ? (data?.ownerExitId ?? '') : undefined}
           onMouseEnter={openPill}
           onMouseLeave={scheduleClose}
           style={{
@@ -167,6 +168,7 @@ export function RouteEdge({
                 data?.onTogglePriority?.(
                   edgeIds,
                   data?.priority === 'priority' ? 'backup' : 'priority',
+                  data?.ownerExitId,
                 )
               }}
               className="rounded p-0.5 transition-colors hover:bg-accent"
@@ -187,7 +189,7 @@ export function RouteEdge({
               type="button"
               onClick={(event) => {
                 event.stopPropagation()
-                data?.onDelete?.(edgeIds)
+                data?.onDelete?.(edgeIds, data?.ownerExitId)
               }}
               className={cn(
                 'ml-0.5 rounded p-0.5 transition-colors',

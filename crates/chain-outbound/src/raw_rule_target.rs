@@ -1,7 +1,7 @@
 use crate::asset::AssetPool;
 use crate::custom_groups::CompiledGroups;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
-use crate::model::{ChainWorkspaceConfig, Layer2Engine};
+use crate::model::{ChainWorkspaceConfig, ClaimTarget, Layer2Engine, OutboundTarget, RoutineRuleTarget, RoutingMode};
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use std::collections::{BTreeSet, HashSet};
 
@@ -59,6 +59,70 @@ pub(crate) fn parse_raw_rule_target(token: &str) -> Option<RawRuleTargetRef<'_>>
         return Some(RawRuleTargetRef::RegularNode(source_id, fp));
     }
     None
+}
+
+fn insert_custom_group_exits(workspace: &ChainWorkspaceConfig, group_id: &str, active: &mut BTreeSet<String>) {
+    if let Some(group) = workspace.custom_groups.iter().find(|g| g.id == group_id) {
+        active.extend(group.exit_ids.iter().cloned());
+    }
+}
+
+#[must_use]
+pub fn collect_active_exit_ids(workspace: &ChainWorkspaceConfig) -> BTreeSet<String> {
+    let mut active = BTreeSet::new();
+    match workspace.routing.mode {
+        RoutingMode::Rule => {
+            match &workspace.routing.default_outbound {
+                OutboundTarget::ChainExit { exit_id } => {
+                    active.insert(exit_id.clone());
+                }
+                OutboundTarget::CustomGroup { group_id } => insert_custom_group_exits(workspace, group_id, &mut active),
+                OutboundTarget::RegularNode { .. } | OutboundTarget::Direct => {}
+            }
+            for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
+                match &claim.target {
+                    ClaimTarget::ChainExit { exit_id } => {
+                        active.insert(exit_id.clone());
+                    }
+                    ClaimTarget::CustomGroup { group_id } => {
+                        insert_custom_group_exits(workspace, group_id, &mut active);
+                    }
+                    ClaimTarget::RegularNode { .. } | ClaimTarget::SourceGroup { .. } => {}
+                }
+            }
+            let Layer2Engine::Builtin {
+                rule_sets,
+                subscription_policies,
+                ..
+            } = &workspace.routing.layer2_engine;
+            collect_cn_direct_active_exits(workspace, &mut active);
+            for rs in rule_sets.iter().filter(|r| r.enabled) {
+                if let RoutineRuleTarget::CustomGroup { group_id } = &rs.target {
+                    insert_custom_group_exits(workspace, group_id, &mut active);
+                }
+            }
+            for policy in subscription_policies.iter().filter(|p| p.enabled) {
+                for sg in policy.specialized_groups.iter().filter(|g| g.enabled) {
+                    if let RoutineRuleTarget::CustomGroup { group_id } = &sg.target {
+                        insert_custom_group_exits(workspace, group_id, &mut active);
+                    }
+                }
+                if policy.generic_main_enabled
+                    && let RoutineRuleTarget::CustomGroup { group_id } = &policy.generic_main_target
+                {
+                    insert_custom_group_exits(workspace, group_id, &mut active);
+                }
+            }
+        }
+        RoutingMode::Global => match &workspace.routing.global_outbound {
+            OutboundTarget::ChainExit { exit_id } => {
+                active.insert(exit_id.clone());
+            }
+            OutboundTarget::CustomGroup { group_id } => insert_custom_group_exits(workspace, group_id, &mut active),
+            OutboundTarget::RegularNode { .. } | OutboundTarget::Direct => {}
+        },
+    }
+    active
 }
 
 pub(crate) fn collect_cn_direct_active_exits(workspace: &ChainWorkspaceConfig, active: &mut BTreeSet<String>) {

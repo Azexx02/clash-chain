@@ -1,100 +1,27 @@
 import type {
   ChainExit,
+  CustomProxyGroup,
   GraphEndpoint,
-  NodeRef,
   RelayPoolConfig,
   RelaySourceItem,
+  RelayTierMode,
   SubscriptionSummary,
 } from '@/api/chain'
-import { type MessageMap, getT } from '@/locales/messages'
+import {
+  isSameNodeRef,
+  relaySourceKey,
+  resolvePackageMembers,
+} from '@/features/chain-workbench/packageResolve'
 
-export function isSameNodeRef(a: NodeRef, b: NodeRef): boolean {
-  return a.sourceId === b.sourceId && a.fingerprint === b.fingerprint
-}
-
-function nodeIdentityToken(node: NodeRef): string {
-  return `${node.sourceId}:${node.fingerprint}`
-}
-
-export function isSameBasePackage(
-  a: RelaySourceItem,
-  b: RelaySourceItem,
-): boolean {
-  if (a.kind !== b.kind || a.kind === 'node' || b.kind === 'node') return false
-  return (
-    a.source_id === b.source_id &&
-    (a.kind === 'subscription' ||
-      (b.kind === 'group' && a.group_name === b.group_name))
-  )
-}
-
-export function relaySourceKey(item: RelaySourceItem): string {
-  if (item.kind === 'node') {
-    return `node:${item.node.sourceId}:${item.node.fingerprint}`
-  }
-  const suffix = item.instance_id ? `#${item.instance_id}` : ''
-  return item.kind === 'subscription'
-    ? `sub:${item.source_id}${suffix}`
-    : `group:${item.source_id}:${item.group_name}${suffix}`
-}
-
-export function countPlacedBasePackage(
-  relayPool: RelayPoolConfig | null,
-  sourceId: string,
-  groupName?: string,
-): { total: number; tier1: number; tier2: number } {
-  if (!relayPool) return { total: 0, tier1: 0, tier2: 0 }
-  const matches = (item: RelaySourceItem) =>
-    groupName !== undefined
-      ? item.kind === 'group' &&
-        item.source_id === sourceId &&
-        item.group_name === groupName
-      : item.kind === 'subscription' && item.source_id === sourceId
-  const tier1 = relayPool.tier1Sources.filter(matches).length
-  const tier2 =
-    relayPool.tierMode === 'split2_tier'
-      ? relayPool.tier2Sources.filter(matches).length
-      : 0
-  return { total: tier1 + tier2, tier1, tier2 }
-}
-
-function isNodeExcludedByPatterns(node: NodeRef, patterns: string[]): boolean {
-  if (patterns.length === 0) return false
-  const lower = node.displayName.toLowerCase()
-  return patterns.some((raw) => {
-    const p = raw.trim()
-    if (!p) return false
-    if (p.startsWith('fp:')) return node.fingerprint === p.slice(3)
-    return lower.includes(p.toLowerCase())
-  })
-}
-
-export function countCapsuleMembers(
-  item: RelaySourceItem,
-  subscriptions: SubscriptionSummary[],
-  workspaceExcluded?: ReadonlySet<string>,
-): { memberCount?: number; excludedCount?: number } {
-  if (item.kind === 'node') return {}
-  const sub = subscriptions.find((s) => s.sourceId === item.source_id)
-  if (!sub) return {}
-  let nodes = sub.nodes
-  if (item.kind === 'group') {
-    const group = sub.groups.find((g) => g.groupName === item.group_name)
-    if (!group) return {}
-    const fpSet = new Set(group.memberFingerprints)
-    nodes = sub.nodes.filter((n) => fpSet.has(n.fingerprint))
-  }
-  const activeInPool = workspaceExcluded
-    ? nodes.filter((n) => !workspaceExcluded.has(nodeIdentityToken(n)))
-    : nodes
-  const excluded = activeInPool.filter((n) =>
-    isNodeExcludedByPatterns(n, item.exclude),
-  ).length
-  return {
-    memberCount: Math.max(0, activeInPool.length - excluded),
-    excludedCount: excluded,
-  }
-}
+export {
+  countCapsuleMembers,
+  countPlacedBasePackage,
+  describeRelaySource,
+  isSameBasePackage,
+  isSameNodeRef,
+  relaySourceKey,
+  resolvePackageMembers,
+} from '@/features/chain-workbench/packageResolve'
 
 export function collectSwimlaneRelayItems(relayPool: RelayPoolConfig): {
   tier1: RelaySourceItem[]
@@ -107,34 +34,28 @@ export function collectSwimlaneRelayItems(relayPool: RelayPoolConfig): {
   }
 }
 
-export function describeRelaySource(
-  item: RelaySourceItem,
-  t: MessageMap = getT(),
-): {
-  label: string
-  subtitle: string
-} {
-  switch (item.kind) {
-    case 'node':
-      return {
-        label: item.node.displayName,
-        subtitle: item.node.entryDomain || t.relayNodeSubDefault,
-      }
-    case 'group': {
-      const badge = item.instance_id ? ` #${item.instance_id}` : ''
-      return {
-        label: `${t.groupCapsulePrefix}${item.group_name}${badge}`,
-        subtitle: t.groupCapsuleSub,
-      }
+export function switchRelayPoolTierMode(
+  pool: RelayPoolConfig,
+  mode: RelayTierMode,
+): RelayPoolConfig {
+  if (mode === pool.tierMode) return pool
+  if (mode === 'unified') {
+    const seen = new Set<string>()
+    const merged: RelaySourceItem[] = []
+    for (const item of [...pool.tier1Sources, ...pool.tier2Sources]) {
+      const key = relaySourceKey(item)
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(item)
     }
-    case 'subscription': {
-      const badge = item.instance_id ? ` #${item.instance_id}` : ''
-      return {
-        label: `${t.subCapsulePrefix}${item.label}${badge}`,
-        subtitle: t.subCapsuleSub,
-      }
+    return {
+      ...pool,
+      tierMode: 'unified',
+      tier1Sources: merged,
+      tier2Sources: [],
     }
   }
+  return { ...pool, tierMode: 'split2_tier' }
 }
 
 export const LOCAL_DIRECT_NODE_ID = 'local-direct'
@@ -150,7 +71,7 @@ export function relayCanvasNodeId(tier: 1 | 2, item: RelaySourceItem): string {
 export function packageMemberNodeId(
   tier: 1 | 2,
   packageKey: string,
-  node: NodeRef,
+  node: { sourceId: string; fingerprint: string },
 ): string {
   return `pkg:${tier}:${packageKey}:${node.sourceId}:${node.fingerprint}`
 }
@@ -159,32 +80,48 @@ export function exitCanvasNodeId(exitId: string): string {
   return `exit:${exitId}`
 }
 
-export function resolvePackageMembers(
+function matchesRelayItemEndpoint(
+  endpoint: GraphEndpoint,
   item: RelaySourceItem,
-  subscriptions: SubscriptionSummary[],
-  globalExclude: string[],
-  exitNode?: NodeRef | null,
-  workspaceExcluded?: ReadonlySet<string>,
-): NodeRef[] {
-  if (item.kind === 'node') return []
-  const sub = subscriptions.find((s) => s.sourceId === item.source_id)
-  if (!sub) return []
-  let raw = sub.nodes
-  if (item.kind === 'group') {
-    const grp = sub.groups.find((g) => g.groupName === item.group_name)
-    const fps = new Set(grp?.memberFingerprints ?? [])
-    raw = sub.nodes.filter((n) => fps.has(n.fingerprint))
+): boolean {
+  if (
+    endpoint.kind === 'subscription' &&
+    item.kind === 'subscription' &&
+    item.source_id === endpoint.source_id &&
+    (item.instance_id ?? null) === (endpoint.instance_id ?? null)
+  ) {
+    return true
   }
-  const seen = new Set<string>()
-  return raw.filter((node) => {
-    if (exitNode && isSameNodeRef(node, exitNode)) return false
-    const key = nodeIdentityToken(node)
-    if (workspaceExcluded?.has(key)) return false
-    if (seen.has(key)) return false
-    seen.add(key)
-    if (isNodeExcludedByPatterns(node, globalExclude)) return false
-    return !isNodeExcludedByPatterns(node, item.exclude)
-  })
+  if (
+    endpoint.kind === 'group' &&
+    item.kind === 'group' &&
+    item.source_id === endpoint.source_id &&
+    item.group_name === endpoint.group_name &&
+    (item.instance_id ?? null) === (endpoint.instance_id ?? null)
+  ) {
+    return true
+  }
+  if (
+    endpoint.kind === 'customGroup' &&
+    item.kind === 'customGroup' &&
+    item.group_id === endpoint.group_id &&
+    (item.instance_id ?? null) === (endpoint.instance_id ?? null)
+  ) {
+    return true
+  }
+  if (
+    endpoint.kind === 'customPackage' &&
+    item.kind === 'customPackage' &&
+    item.package_id === endpoint.package_id &&
+    (item.instance_id ?? null) === (endpoint.instance_id ?? null)
+  ) {
+    return true
+  }
+  return (
+    endpoint.kind === 'node' &&
+    item.kind === 'node' &&
+    isSameNodeRef(item.node, endpoint.node)
+  )
 }
 
 export function resolveEndpointNodeId(
@@ -195,6 +132,7 @@ export function resolveEndpointNodeId(
   expandedCapsules: ReadonlySet<string>,
   fallbackToCapsule = false,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): string | null {
   if (endpoint.kind === 'local') return LOCAL_DIRECT_NODE_ID
   if (endpoint.kind === 'exit') {
@@ -203,28 +141,7 @@ export function resolveEndpointNodeId(
   const { tier1, tier2 } = collectSwimlaneRelayItems(relayPool)
   const checkTier = (tier: 1 | 2, items: RelaySourceItem[]): string | null => {
     for (const item of items) {
-      if (
-        endpoint.kind === 'subscription' &&
-        item.kind === 'subscription' &&
-        item.source_id === endpoint.source_id &&
-        (item.instance_id ?? null) === (endpoint.instance_id ?? null)
-      ) {
-        return relayCanvasNodeId(tier, item)
-      }
-      if (
-        endpoint.kind === 'group' &&
-        item.kind === 'group' &&
-        item.source_id === endpoint.source_id &&
-        item.group_name === endpoint.group_name &&
-        (item.instance_id ?? null) === (endpoint.instance_id ?? null)
-      ) {
-        return relayCanvasNodeId(tier, item)
-      }
-      if (
-        endpoint.kind === 'node' &&
-        item.kind === 'node' &&
-        isSameNodeRef(item.node, endpoint.node)
-      ) {
+      if (matchesRelayItemEndpoint(endpoint, item)) {
         return relayCanvasNodeId(tier, item)
       }
     }
@@ -242,6 +159,7 @@ export function resolveEndpointNodeId(
             relayPool.exclude,
             selectedExit?.exitNode ?? null,
             workspaceExcluded,
+            customGroups,
           )
           if (members.some((m) => isSameNodeRef(m, endpoint.node))) {
             return expanded
@@ -284,6 +202,18 @@ export function isSameGraphEndpoint(
         a.group_name === b.group_name &&
         (a.instance_id ?? null) === (b.instance_id ?? null)
       )
+    case 'customGroup':
+      return (
+        b.kind === 'customGroup' &&
+        a.group_id === b.group_id &&
+        (a.instance_id ?? null) === (b.instance_id ?? null)
+      )
+    case 'customPackage':
+      return (
+        b.kind === 'customPackage' &&
+        a.package_id === b.package_id &&
+        (a.instance_id ?? null) === (b.instance_id ?? null)
+      )
   }
 }
 
@@ -299,49 +229,99 @@ export function endpointIdentityKey(ep: GraphEndpoint): string {
       return `sub:${ep.source_id}${ep.instance_id ? `#${ep.instance_id}` : ''}`
     case 'group':
       return `grp:${ep.source_id}:${ep.group_name}${ep.instance_id ? `#${ep.instance_id}` : ''}`
+    case 'customGroup':
+      return `cg:${ep.group_id}${ep.instance_id ? `#${ep.instance_id}` : ''}`
+    case 'customPackage':
+      return `cpkg:${ep.package_id}${ep.instance_id ? `#${ep.instance_id}` : ''}`
   }
 }
 
+export function resolveVisualHandles(
+  sourceId: string,
+  targetId: string,
+  rawSource: string | null | undefined,
+  rawTarget: string | null | undefined,
+  relayPool: RelayPoolConfig,
+): { sourceHandle: string; targetHandle: string } {
+  const sourceHandle = rawSource ?? 'right'
+  const targetHandle = rawTarget ?? 'left'
+  if (
+    relayPool.tierMode === 'unified' &&
+    sourceHandle === 'right' &&
+    targetHandle === 'left'
+  ) {
+    const orderOf = (cid: string): number => {
+      if (cid.startsWith('t1:')) {
+        return relayPool.tier1Sources.findIndex(
+          (it) => relayCanvasNodeId(1, it) === cid,
+        )
+      }
+      if (cid.startsWith('pkg:1:')) {
+        return relayPool.tier1Sources.findIndex((it) =>
+          cid.startsWith(`pkg:1:${relaySourceKey(it)}:`),
+        )
+      }
+      return -1
+    }
+    const srcIdx = orderOf(sourceId)
+    const dstIdx = orderOf(targetId)
+    if (srcIdx >= 0 && dstIdx >= 0 && srcIdx !== dstIdx) {
+      return srcIdx < dstIdx
+        ? { sourceHandle: 'bottom', targetHandle: 'top' }
+        : { sourceHandle: 'top', targetHandle: 'bottom' }
+    }
+  }
+  return { sourceHandle, targetHandle }
+}
+
 export function collectConnectedHandlesMap(
-  selectedExit: ChainExit | null,
+  boardExits: ChainExit[],
   relayPool: RelayPoolConfig,
   subscriptions: SubscriptionSummary[],
   expandedCapsules: ReadonlySet<string>,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): Map<string, Set<string>> {
   const map = new Map<string, Set<string>>()
-  if (!selectedExit) return map
   const add = (nodeId: string | null, handle: string) => {
     if (!nodeId) return
     const existing = map.get(nodeId) ?? new Set<string>()
     existing.add(handle)
     map.set(nodeId, existing)
   }
-  for (const edge of selectedExit.manualRoute.edges) {
-    add(
-      resolveEndpointNodeId(
+  for (const exit of boardExits) {
+    for (const edge of exit.manualRoute.edges) {
+      const source = resolveEndpointNodeId(
         edge.from,
-        selectedExit,
+        exit,
         relayPool,
         subscriptions,
         expandedCapsules,
         true,
         workspaceExcluded,
-      ),
-      edge.sourceHandle ?? 'right',
-    )
-    add(
-      resolveEndpointNodeId(
+        customGroups,
+      )
+      const target = resolveEndpointNodeId(
         edge.to,
-        selectedExit,
+        exit,
         relayPool,
         subscriptions,
         expandedCapsules,
         true,
         workspaceExcluded,
-      ),
-      edge.targetHandle ?? 'left',
-    )
+        customGroups,
+      )
+      if (!source || !target) continue
+      const { sourceHandle, targetHandle } = resolveVisualHandles(
+        source,
+        target,
+        edge.sourceHandle,
+        edge.targetHandle,
+        relayPool,
+      )
+      add(source, sourceHandle)
+      add(target, targetHandle)
+    }
   }
   return map
 }

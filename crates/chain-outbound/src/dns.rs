@@ -50,12 +50,14 @@ pub fn build_managed_sniffer() -> Mapping {
         Value::from("ports"),
         Value::Sequence(vec![Value::from(443_u64), Value::from(8443_u64)]),
     );
+    tls.insert(Value::from("override-destination"), Value::from(true));
 
     let mut quic = Mapping::new();
     quic.insert(
         Value::from("ports"),
         Value::Sequence(vec![Value::from(443_u64), Value::from(8443_u64)]),
     );
+    quic.insert(Value::from("override-destination"), Value::from(true));
 
     let mut sniff = Mapping::new();
     sniff.insert(Value::from("HTTP"), Value::Mapping(http));

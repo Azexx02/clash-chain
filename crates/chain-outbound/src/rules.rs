@@ -2,12 +2,11 @@ use crate::asset::AssetPool;
 use crate::custom_groups::CompiledGroups;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{
-    ChainWorkspaceConfig, ClaimMatch, ClaimTarget, FailPolicy, Layer1Claim, Layer2Engine, OutboundTarget,
-    RoutineRuleTarget, ServicePackId,
+    ChainWorkspaceConfig, ClaimMatch, ClaimTarget, FailPolicy, Layer1Claim, OutboundTarget, ServicePackId,
 };
 use crate::routine_rules::{CompiledRuleIndex, CompiledRuleLayer, append_layer2_routine_rules};
 use crate::telemetry::{AlertSeverity, CompileAlert};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 pub(crate) const LAN_RULES: &[&str] = &[
@@ -22,6 +21,7 @@ pub(crate) const LAN_RULES: &[&str] = &[
 ];
 
 pub use crate::dns::build_managed_dns;
+pub use crate::raw_rule_target::collect_active_exit_ids;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_mode_2a_rules_with_groups(
@@ -44,12 +44,21 @@ pub(crate) fn build_mode_2a_rules_with_groups(
         index.record_rule_line(&line, CompiledRuleLayer::SystemBypass);
         rules.push(line);
     }
+    let default_group = format!("{RESERVED_OBJECT_PREFIX}default_outbound");
     for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
         let target = resolve_claim_target(claim, pool, healthy_exits, default_outbound_target, groups, alerts);
+        // Seal Mihomo's `!SupportUDP()` fall-through when target is a fail-closed or fixed-exit outbound.
+        let seal_fallthrough = target != "REJECT"
+            && target != "DIRECT"
+            && target != default_group
+            && (claim.fail_policy == FailPolicy::FailClosed || matches!(claim.target, ClaimTarget::ChainExit { .. }));
         for rule_prefix in expand_claim_match(&claim.match_rule) {
-            let line = format!("{rule_prefix},{target}");
+            let line = format_claim_rule_line(&rule_prefix, &target);
             index.record_rule_line(&line, CompiledRuleLayer::Layer1Claim);
             rules.push(line);
+            if seal_fallthrough {
+                rules.push(format_claim_rule_line(&rule_prefix, "REJECT"));
+            }
         }
     }
 
@@ -70,70 +79,6 @@ pub(crate) fn probe_slot_names(slot: usize) -> (String, String) {
             format!("{RESERVED_OBJECT_PREFIX}probe_sel_{slot}"),
         )
     }
-}
-
-fn insert_custom_group_exits(workspace: &ChainWorkspaceConfig, group_id: &str, active: &mut BTreeSet<String>) {
-    if let Some(group) = workspace.custom_groups.iter().find(|g| g.id == group_id) {
-        active.extend(group.exit_ids.iter().cloned());
-    }
-}
-
-#[must_use]
-pub fn collect_active_exit_ids(workspace: &ChainWorkspaceConfig) -> BTreeSet<String> {
-    let mut active = BTreeSet::new();
-    match workspace.routing.mode {
-        crate::model::RoutingMode::Rule => {
-            match &workspace.routing.default_outbound {
-                OutboundTarget::ChainExit { exit_id } => {
-                    active.insert(exit_id.clone());
-                }
-                OutboundTarget::CustomGroup { group_id } => insert_custom_group_exits(workspace, group_id, &mut active),
-                OutboundTarget::RegularNode { .. } | OutboundTarget::Direct => {}
-            }
-            for claim in workspace.routing.layer1_claims.iter().filter(|c| c.enabled) {
-                match &claim.target {
-                    ClaimTarget::ChainExit { exit_id } => {
-                        active.insert(exit_id.clone());
-                    }
-                    ClaimTarget::CustomGroup { group_id } => {
-                        insert_custom_group_exits(workspace, group_id, &mut active);
-                    }
-                    ClaimTarget::RegularNode { .. } | ClaimTarget::SourceGroup { .. } => {}
-                }
-            }
-            let Layer2Engine::Builtin {
-                rule_sets,
-                subscription_policies,
-                ..
-            } = &workspace.routing.layer2_engine;
-            crate::raw_rule_target::collect_cn_direct_active_exits(workspace, &mut active);
-            for rs in rule_sets.iter().filter(|r| r.enabled) {
-                if let RoutineRuleTarget::CustomGroup { group_id } = &rs.target {
-                    insert_custom_group_exits(workspace, group_id, &mut active);
-                }
-            }
-            for policy in subscription_policies.iter().filter(|p| p.enabled) {
-                for sg in policy.specialized_groups.iter().filter(|g| g.enabled) {
-                    if let RoutineRuleTarget::CustomGroup { group_id } = &sg.target {
-                        insert_custom_group_exits(workspace, group_id, &mut active);
-                    }
-                }
-                if policy.generic_main_enabled
-                    && let RoutineRuleTarget::CustomGroup { group_id } = &policy.generic_main_target
-                {
-                    insert_custom_group_exits(workspace, group_id, &mut active);
-                }
-            }
-        }
-        crate::model::RoutingMode::Global => match &workspace.routing.global_outbound {
-            OutboundTarget::ChainExit { exit_id } => {
-                active.insert(exit_id.clone());
-            }
-            OutboundTarget::CustomGroup { group_id } => insert_custom_group_exits(workspace, group_id, &mut active),
-            OutboundTarget::RegularNode { .. } | OutboundTarget::Direct => {}
-        },
-    }
-    active
 }
 
 #[must_use]
@@ -243,6 +188,32 @@ fn expand_claim_match(rule: &ClaimMatch) -> Vec<String> {
     }
 }
 
+fn format_claim_rule_line(prefix: &str, target: &str) -> String {
+    if let Some(base) = prefix.strip_suffix(",no-resolve") {
+        format!("{base},{target},no-resolve")
+    } else {
+        format!("{prefix},{target}")
+    }
+}
+
+fn format_domain_pattern(raw: &str) -> Option<(&'static str, String)> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("*.")
+        .or_else(|| trimmed.strip_prefix("+."))
+        .or_else(|| trimmed.strip_prefix('.'))
+        .unwrap_or(trimmed)
+        .trim();
+    if stripped.is_empty() {
+        return None;
+    }
+    if stripped.contains('*') || stripped.contains('?') {
+        Some(("DOMAIN-WILDCARD", trimmed.to_owned()))
+    } else {
+        Some(("DOMAIN-SUFFIX", stripped.to_owned()))
+    }
+}
+
 fn expand_domain_rule(raw: &str) -> Vec<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -250,7 +221,7 @@ fn expand_domain_rule(raw: &str) -> Vec<String> {
     } else if trimmed.contains(',') {
         vec![trimmed.to_owned()]
     } else {
-        vec![format!("DOMAIN-SUFFIX,{trimmed}")]
+        format_domain_pattern(trimmed).map_or_default(|(kind, pat)| vec![format!("{kind},{pat}")])
     }
 }
 
@@ -320,7 +291,7 @@ pub(crate) fn normalize_rule_line(raw: &str, action: &str) -> Option<String> {
                 let rule_type = if cidr.contains(':') { "IP-CIDR6" } else { "IP-CIDR" };
                 Some(format!("{rule_type},{cidr},{action},no-resolve"))
             } else {
-                Some(format!("DOMAIN-SUFFIX,{single},{action}"))
+                format_domain_pattern(single).map(|(kind, pat)| format!("{kind},{pat},{action}"))
             }
         }
         [kind, pattern] => Some(format!("{kind},{pattern},{action}")),

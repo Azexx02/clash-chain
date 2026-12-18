@@ -6,6 +6,7 @@ use crate::model::{
 };
 use crate::telemetry::{AlertSeverity, CompileAlert};
 use serde_yaml_ng::Value;
+use std::collections::HashMap;
 
 /// Parses persisted workspace YAML, seamlessly migrating legacy Mode 2B settings to Mode 2A.
 pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceConfig, bool), ChainError> {
@@ -69,10 +70,27 @@ pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceC
 /// Rebinds persisted node references by `(source_id, fingerprint)` so node renames keep routes intact.
 pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) -> Vec<CompileAlert> {
     let mut alerts = Vec::new();
+    let group_names: HashMap<String, String> = workspace
+        .custom_groups
+        .iter()
+        .map(|g| (g.id.clone(), g.name.clone()))
+        .collect();
     for exit in &mut workspace.chain_exits {
         rebind_node_ref(&mut exit.exit_node, pool, &mut alerts, Some(&exit.id), "exit");
-        rebind_sources(&mut exit.relay_pool.tier1_sources, pool, &mut alerts, &exit.id);
-        rebind_sources(&mut exit.relay_pool.tier2_sources, pool, &mut alerts, &exit.id);
+        rebind_sources(
+            &mut exit.relay_pool.tier1_sources,
+            pool,
+            &group_names,
+            &mut alerts,
+            &exit.id,
+        );
+        rebind_sources(
+            &mut exit.relay_pool.tier2_sources,
+            pool,
+            &group_names,
+            &mut alerts,
+            &exit.id,
+        );
         if let Some(primary) = &mut exit.manual_route.primary {
             rebind_manual_path(primary, pool, &mut alerts, &exit.id);
         }
@@ -90,6 +108,20 @@ pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) 
     }
 
     for board in &mut workspace.boards {
+        rebind_sources(
+            &mut board.relay_pool.tier1_sources,
+            pool,
+            &group_names,
+            &mut alerts,
+            &board.id,
+        );
+        rebind_sources(
+            &mut board.relay_pool.tier2_sources,
+            pool,
+            &group_names,
+            &mut alerts,
+            &board.id,
+        );
         for edge in &mut board.shared_edges {
             if let GraphEndpoint::Node { node } = &mut edge.from {
                 rebind_node_ref(node, pool, &mut alerts, None, "board_shared_edge");
@@ -140,7 +172,13 @@ pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) 
     alerts
 }
 
-fn rebind_sources(sources: &mut Vec<RelaySourceItem>, pool: &AssetPool, alerts: &mut Vec<CompileAlert>, exit_id: &str) {
+fn rebind_sources(
+    sources: &mut Vec<RelaySourceItem>,
+    pool: &AssetPool,
+    group_names: &HashMap<String, String>,
+    alerts: &mut Vec<CompileAlert>,
+    exit_id: &str,
+) {
     let mut kept = Vec::with_capacity(sources.len());
     for mut item in sources.drain(..) {
         match &mut item {
@@ -168,6 +206,18 @@ fn rebind_sources(sources: &mut Vec<RelaySourceItem>, pool: &AssetPool, alerts: 
                 kept.push(item);
             }
             RelaySourceItem::Group { .. } => kept.push(item),
+            RelaySourceItem::CustomGroup { group_id, label, .. } => {
+                if let Some(name) = group_names.get(group_id) {
+                    *label = name.clone();
+                }
+                kept.push(item);
+            }
+            RelaySourceItem::CustomPackage { nodes, .. } => {
+                for node in nodes {
+                    rebind_node_ref(node, pool, alerts, Some(exit_id), "custom_package");
+                }
+                kept.push(item);
+            }
         }
     }
     *sources = kept;

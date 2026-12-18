@@ -1,4 +1,4 @@
-import { Layers, Pencil, Plus, Undo2, X } from 'lucide-react'
+import { Layers, PackagePlus, Pencil, Plus, Undo2, X } from 'lucide-react'
 import { useState } from 'react'
 
 import type { WorkbenchBoard } from '@/api/chain'
@@ -15,6 +15,7 @@ interface CanvasToolbarProps {
   activeRouteRttMs: number | null
   onSelectBoard: (boardId: string) => void
   onCreateBoard: () => void
+  onCreatePackage?: () => void
   onRenameBoard: (boardId: string, nextName: string) => void
   onDeleteBoard: (boardId: string) => void
   onUndo: () => void
@@ -35,6 +36,7 @@ export function CanvasToolbar({
   activeRouteRttMs,
   onSelectBoard,
   onCreateBoard,
+  onCreatePackage,
   onRenameBoard,
   onDeleteBoard,
   onUndo,
@@ -174,6 +176,19 @@ export function CanvasToolbar({
             {t.legendColor} · {t.legendFlow} · {modName}
             {t.legendPrioritySuffix}
           </span>
+          {onCreatePackage ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onCreatePackage}
+              className="h-6 gap-1 px-2 text-[11px]"
+              title={t.ctxNewCustomPackage}
+            >
+              <PackagePlus className="h-3 w-3" />
+              <span>{t.newCustomPkgBtn}</span>
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"

@@ -104,6 +104,11 @@ impl ChainRuntimeService {
         self.scans.cancel(exit_id).await;
     }
 
+    pub async fn set_inspected_exit(&self, exit_id: Option<String>) {
+        self.guard.set_inspected_exit_id(exit_id).await;
+        Handle::notify_chain_state_changed();
+    }
+
     pub async fn apply_scanned_path(&self, exit_id: &str, path_obj: &str) -> anyhow::Result<ChainSnapshotView> {
         self.guard.apply_path_override(exit_id, path_obj).await?;
         Handle::notify_chain_state_changed();

@@ -2,7 +2,11 @@
 #[must_use]
 pub fn compute_route_utility(throughput_kbps: u32, ttfb_ms: u32, success_rate: f64, hops_len: usize) -> f64 {
     let ttfb_penalty = 1.0 + (f64::from(ttfb_ms) / 350.0).powf(1.3);
-    let hop_factor = if hops_len >= 2 { 0.92 } else { 1.0 };
+    let hop_factor = if hops_len <= 1 {
+        1.0
+    } else {
+        0.92_f64.powi(i32::try_from(hops_len - 1).unwrap_or(1))
+    };
     success_rate.clamp(0.0, 1.0) * (f64::from(throughput_kbps) / ttfb_penalty) * hop_factor
 }
 

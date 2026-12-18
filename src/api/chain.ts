@@ -157,6 +157,12 @@ export function cancelChainScan(exitId: string): Promise<null> {
   return invokeSafe(() => commands.cancelChainScan(exitId))
 }
 
+export function setWorkbenchInspectedExit(
+  exitId: string | null,
+): Promise<null> {
+  return invokeSafe(() => commands.setWorkbenchInspectedExit(exitId))
+}
+
 export function applyChainExitPath(
   exitId: string,
   pathObj: string,

@@ -71,6 +71,26 @@ fn format_extracted_rule(rule: &ExtractedSubscriptionRule, action: &str) -> Stri
     }
 }
 
+fn chain_exit_reject_barrier(rewritten: &str) -> Option<String> {
+    let parts: Vec<&str> = rewritten.split(',').map(str::trim).collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    let is_exit_sel = parts[2]
+        .strip_prefix(RESERVED_OBJECT_PREFIX)
+        .and_then(|s| s.strip_suffix(".sel"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('.'));
+    if !is_exit_sel {
+        return None;
+    }
+    let mut out = format!("{},{},REJECT", parts[0], parts[1]);
+    if parts.len() > 3 {
+        out.push(',');
+        out.push_str(&parts[3..].join(","));
+    }
+    Some(out)
+}
+
 fn push_indexed(rules: &mut Vec<String>, index: &mut CompiledRuleIndex, line: String, layer: CompiledRuleLayer) {
     index.record_rule_line(&line, layer);
     rules.push(line);
@@ -149,7 +169,9 @@ pub(crate) fn append_layer2_routine_rules(
                     if let Some(line) = normalize_line(raw, "DIRECT") {
                         let rewritten =
                             crate::raw_rule_target::rewrite_raw_rule_target(line, healthy_exits, pool, groups, alerts);
+                        let barrier = chain_exit_reject_barrier(&rewritten);
                         push_indexed(rules, index, rewritten, CompiledRuleLayer::Layer2Builtin);
+                        rules.extend(barrier);
                     }
                 }
             }

@@ -33,9 +33,7 @@ interface CnDirectRulesDialogProps {
   onSaveRules: (next: string[] | null) => Promise<void>
 }
 
-export function CnDirectRulesDialog({
-  open,
-  onOpenChange,
+function CnDirectRulesEditor({
   rules,
   chainExits,
   customGroups,
@@ -44,18 +42,15 @@ export function CnDirectRulesDialog({
   regularNodes,
   saving,
   onSaveRules,
-}: CnDirectRulesDialogProps) {
+  onClose,
+}: Omit<CnDirectRulesDialogProps, 'open' | 'onOpenChange'> & {
+  onClose: () => void
+}) {
   const t = useT()
-  const initial = (rules ?? DEFAULT_CN_DIRECT_RULES).join('\n')
-  const [text, setText] = useState(initial)
+  const [text, setText] = useState(() =>
+    (rules ?? DEFAULT_CN_DIRECT_RULES).join('\n'),
+  )
   const [quickAddOpen, setQuickAddOpen] = useState(false)
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      setText((rules ?? DEFAULT_CN_DIRECT_RULES).join('\n'))
-    }
-    onOpenChange(nextOpen)
-  }
 
   const handleAppendRule = (line: string) => {
     const existing = text
@@ -66,8 +61,7 @@ export function CnDirectRulesDialog({
   }
 
   const handleReset = () => {
-    setText(DEFAULT_CN_DIRECT_RULES.join('\n'))
-    void onSaveRules(null).then(() => onOpenChange(false))
+    void onSaveRules(null).then(() => onClose())
   }
 
   const handleSave = () => {
@@ -75,73 +69,66 @@ export function CnDirectRulesDialog({
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line !== '')
-    void onSaveRules(parsed).then(() => onOpenChange(false))
+    void onSaveRules(parsed).then(() => onClose())
   }
 
   return (
     <>
-      <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="text-sm">{t.cnRulesTitle}</DialogTitle>
-            <DialogDescription>{t.cnRulesDomainDesc}</DialogDescription>
-          </DialogHeader>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle className="text-sm">{t.cnRulesTitle}</DialogTitle>
+          <DialogDescription>{t.cnRulesDomainDesc}</DialogDescription>
+        </DialogHeader>
 
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
-                {t.builtinRuleRawLabel}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setQuickAddOpen(true)}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t.quickAddRuleBtn}</span>
-              </Button>
-            </div>
-            <Textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              className="min-h-64 font-mono text-xs"
-              placeholder={DEFAULT_CN_DIRECT_RULES.join('\n')}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground">
+              {t.builtinRuleRawLabel}
+            </span>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={saving}
-              onClick={handleReset}
+              onClick={() => setQuickAddOpen(true)}
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{t.restoreDefaultBtn}</span>
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t.quickAddRuleBtn}</span>
             </Button>
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => onOpenChange(false)}
-              >
-                {t.cancelBtn}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving}
-                onClick={handleSave}
-              >
-                {saving ? t.savingBtn : t.saveRulesBtn}
-              </Button>
-            </div>
           </div>
-        </DialogContent>
-      </Dialog>
+          <Textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            className="min-h-64 font-mono text-xs"
+            placeholder={DEFAULT_CN_DIRECT_RULES.join('\n')}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={saving}
+            onClick={handleReset}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>{t.restoreDefaultBtn}</span>
+          </Button>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+              {t.cancelBtn}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving}
+              onClick={handleSave}
+            >
+              {saving ? t.savingBtn : t.saveRulesBtn}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
 
       <QuickAddRuleDialog
         open={quickAddOpen}
@@ -154,5 +141,19 @@ export function CnDirectRulesDialog({
         onAddRule={handleAppendRule}
       />
     </>
+  )
+}
+
+export function CnDirectRulesDialog({
+  open,
+  onOpenChange,
+  ...rest
+}: CnDirectRulesDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open ? (
+        <CnDirectRulesEditor {...rest} onClose={() => onOpenChange(false)} />
+      ) : null}
+    </Dialog>
   )
 }

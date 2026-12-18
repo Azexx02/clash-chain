@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react'
 
 import type {
   ChainExit,
+  CustomProxyGroup,
   ManualEdgePriority,
   NodeRef,
   RelayPoolConfig,
@@ -39,6 +40,7 @@ export type RelayNodeData = {
   nodeRef?: NodeRef
   memberCount?: number
   expanded?: boolean
+  draggable?: boolean
   connectedHandles: string[]
   onRemove?: (tier: 1 | 2, sourceKey: string) => void
   onToggleExpand?: (expandKey: string) => void
@@ -89,12 +91,14 @@ type RouteEdgeData = {
   priority?: ManualEdgePriority
   isActiveRoute?: boolean
   edgeIds?: string[]
+  ownerExitId?: string
   label: string
   deletable: boolean
-  onDelete?: (edgeIds: string[]) => void
+  onDelete?: (edgeIds: string[], ownerExitId?: string) => void
   onTogglePriority?: (
     edgeIds: string[],
     nextPriority: ManualEdgePriority,
+    ownerExitId?: string,
   ) => void
 }
 
@@ -130,6 +134,8 @@ function buildTierNodes(
   expandedCapsules: ReadonlySet<string>,
   connectedMap: Map<string, Set<string>>,
   callbacks: LayoutCallbacks,
+  splitMode: boolean,
+  customGroups: CustomProxyGroup[],
   workspaceExcluded?: ReadonlySet<string>,
   t: MessageMap = getT(),
 ): { nodes: WorkbenchNode[]; height: number } {
@@ -144,7 +150,12 @@ function buildTierNodes(
     const counts =
       item.kind === 'node'
         ? undefined
-        : countCapsuleMembers(item, subscriptions, workspaceExcluded)
+        : countCapsuleMembers(
+            item,
+            subscriptions,
+            workspaceExcluded,
+            customGroups,
+          )
     const members = expanded
       ? resolvePackageMembers(
           item,
@@ -152,6 +163,7 @@ function buildTierNodes(
           relayPool.exclude,
           selectedExit?.exitNode ?? null,
           workspaceExcluded,
+          customGroups,
         )
       : []
     if (expanded) {
@@ -179,7 +191,7 @@ function buildTierNodes(
       id: nodeId,
       type: 'relayNode',
       position: { x, y },
-      draggable: false,
+      draggable: splitMode,
       data: {
         tier,
         sourceKind: item.kind,
@@ -191,6 +203,7 @@ function buildTierNodes(
         nodeRef: item.kind === 'node' ? item.node : undefined,
         memberCount: counts?.memberCount,
         expanded,
+        draggable: splitMode,
         connectedHandles: Array.from(connectedMap.get(nodeId) ?? []),
         onRemove: callbacks.onRemoveRelay,
         onToggleExpand: callbacks.onToggleExpand,
@@ -232,16 +245,18 @@ export function computeSwimlaneLayout(
   expandedCapsules: ReadonlySet<string> = new Set(),
   workspaceExcluded?: ReadonlySet<string>,
   t: MessageMap = getT(),
+  customGroups: CustomProxyGroup[] = [],
 ): { nodes: WorkbenchNode[]; columnHeight: number } {
   const selectedExit =
     boardExits.find((e) => e.id === selectedExitId) ?? boardExits[0] ?? null
   const splitMode = relayPool.tierMode === 'split2_tier'
   const connectedMap = collectConnectedHandlesMap(
-    selectedExit,
+    boardExits,
     relayPool,
     subscriptions,
     expandedCapsules,
     workspaceExcluded,
+    customGroups,
   )
   const pools = collectSwimlaneRelayItems(relayPool)
   const t1 = buildTierNodes(
@@ -254,6 +269,8 @@ export function computeSwimlaneLayout(
     expandedCapsules,
     connectedMap,
     callbacks,
+    splitMode,
+    customGroups,
     workspaceExcluded,
     t,
   )
@@ -268,6 +285,8 @@ export function computeSwimlaneLayout(
         expandedCapsules,
         connectedMap,
         callbacks,
+        splitMode,
+        customGroups,
         workspaceExcluded,
         t,
       )

@@ -161,6 +161,7 @@ impl SubscriptionAsset {
 pub struct AssetPool {
     subscriptions: Vec<SubscriptionAsset>,
     node_index: HashMap<(String, String), (usize, usize)>,
+    custom_groups: HashMap<String, Vec<NodeRef>>,
 }
 
 impl AssetPool {
@@ -194,7 +195,19 @@ impl AssetPool {
         Self {
             subscriptions,
             node_index,
+            custom_groups: HashMap::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_custom_groups(mut self, groups: &[crate::routing_model::CustomProxyGroup]) -> Self {
+        self.custom_groups = groups.iter().map(|g| (g.id.clone(), g.members.clone())).collect();
+        self
+    }
+
+    #[must_use]
+    pub fn custom_group_members(&self, group_id: &str) -> &[NodeRef] {
+        self.custom_groups.get(group_id).map_or(&[], Vec::as_slice)
     }
 
     #[must_use]

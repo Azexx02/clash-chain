@@ -1,10 +1,4 @@
-import {
-  Lock,
-  PanelRightClose,
-  PanelRightOpen,
-  Pause,
-  Play,
-} from 'lucide-react'
+import { Lock, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useState } from 'react'
 
 import type {
@@ -17,20 +11,18 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea, Separator } from '@/components/ui/scroll-area'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+import { ExitPoolSettings } from '@/features/chain-workbench/ExitPoolSettings'
 import { ExitScanDialog } from '@/features/chain-workbench/ExitScanDialog'
 import { ExitTelemetrySection } from '@/features/chain-workbench/ExitTelemetrySection'
+import {
+  setExitAutoMaxHops,
+  setExitMaxHops,
+  switchExitTierMode,
+} from '@/features/chain-workbench/tierSwitch'
 import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useExitTelemetry } from '@/stores/telemetryStore'
-import type { IpVerifyOutcome } from '@/stores/topologyStore'
+import { type IpVerifyOutcome, useTopologyStore } from '@/stores/topologyStore'
 
 interface ExitInspectorProps {
   collapsed: boolean
@@ -55,6 +47,8 @@ function ExitInspectorForm({
   const t = useT()
   const telemetry = useExitTelemetry(exit.id)
   const budget = useRoutingStore((s) => s.budget)
+  const subscriptions = useTopologyStore((s) => s.subscriptions)
+  const customGroups = useTopologyStore((s) => s.customGroups)
   const exitUsedBytes = budget?.perExitUsedBytes[exit.id] ?? 0
   const [displayName, setDisplayName] = useState(exit.displayName)
   const [ipCheck, setIpCheck] = useState<ExitIpCheckResult | null>(null)
@@ -69,10 +63,9 @@ function ExitInspectorForm({
 
   const handleTierMode = (mode: RelayTierMode) => {
     if (mode !== exit.relayPool.tierMode) {
-      void onSaveExit({
-        ...exit,
-        relayPool: { ...exit.relayPool, tierMode: mode },
-      })
+      void onSaveExit(
+        switchExitTierMode(exit, mode, subscriptions, customGroups),
+      )
     }
   }
 
@@ -144,97 +137,34 @@ function ExitInspectorForm({
 
       <Separator />
 
-      <div className="flex flex-col gap-2.5">
-        <div className="flex flex-col gap-1">
-          <span className="font-medium text-foreground">
-            {t.inspectorTopologyLabel}
-          </span>
-          <Select
-            value={exit.relayPool.tierMode}
-            onValueChange={(v) => handleTierMode(v as RelayTierMode)}
-          >
-            <SelectTrigger className="h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="unified">{t.inspectorTierUnified}</SelectItem>
-              <SelectItem value="split2_tier">
-                {t.inspectorTierSplit}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <span className="font-medium text-foreground">
-            {t.inspectorDirectPolicyLabel}
-          </span>
-          <Select
-            value={exit.directToExit}
-            onValueChange={(v) => handleDirectPolicy(v as DirectToExitPolicy)}
-          >
-            <SelectTrigger className="h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="candidate">
-                {t.inspectorDirectCandidate}
-              </SelectItem>
-              <SelectItem value="fallback_only">
-                {t.inspectorDirectFallback}
-              </SelectItem>
-              <SelectItem value="off">{t.inspectorDirectOff}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-2">
-          <div className="min-w-0">
-            <p className="font-medium text-foreground">
-              {t.inspectorStrictTitle}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {t.inspectorStrictDesc}
-            </p>
-          </div>
-          <Switch
-            checked={exit.manualRoute.strictManualOnly}
-            onCheckedChange={(checked) => {
-              void onSaveExit({
-                ...exit,
-                manualRoute: {
-                  ...exit.manualRoute,
-                  strictManualOnly: checked,
-                },
-              })
-            }}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-2 rounded-md border border-border px-2.5 py-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {exit.paused ? (
-              <Play className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <Pause className="h-3.5 w-3.5 shrink-0 text-primary" />
-            )}
-            <div className="min-w-0">
-              <p className="font-medium text-foreground">
-                {t.inspectorPauseTitle}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                {t.inspectorPauseDesc}
-              </p>
-            </div>
-          </div>
-          <Switch
-            checked={exit.paused}
-            onCheckedChange={(checked) => {
-              void onTogglePause(exit.id, checked)
-            }}
-          />
-        </div>
-      </div>
+      <ExitPoolSettings
+        tierMode={exit.relayPool.tierMode}
+        maxHops={exit.relayPool.maxHops}
+        autoMaxHops={exit.relayPool.autoMaxHops}
+        directToExit={exit.directToExit}
+        strictManualOnly={exit.manualRoute.strictManualOnly}
+        paused={exit.paused}
+        onTierModeChange={handleTierMode}
+        onMaxHopsChange={(hops) => {
+          void onSaveExit(setExitMaxHops(exit, hops))
+        }}
+        onAutoMaxHopsChange={(hops) => {
+          void onSaveExit(setExitAutoMaxHops(exit, hops))
+        }}
+        onDirectPolicyChange={handleDirectPolicy}
+        onStrictManualChange={(checked) => {
+          void onSaveExit({
+            ...exit,
+            manualRoute: {
+              ...exit.manualRoute,
+              strictManualOnly: checked,
+            },
+          })
+        }}
+        onTogglePause={(checked) => {
+          void onTogglePause(exit.id, checked)
+        }}
+      />
 
       <Separator />
 

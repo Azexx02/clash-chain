@@ -32,6 +32,8 @@ struct TaskState {
     /// Disabled mid-update. Entry outlives removal so re-enabling reuses the `running` guard
     /// instead of building a fresh state that would fire a second update at zero delay.
     retired: bool,
+    /// Guards against wall-clock check re-firing for the same `item.updated` after a failed refresh.
+    last_overdue_updated: Option<usize>,
 }
 
 async fn run_timer_profile_update_transition<Started, Update, UpdateFuture, Finished, Completed, Output>(
@@ -59,6 +61,7 @@ impl TaskState {
             interval_minutes,
             running: false,
             retired: false,
+            last_overdue_updated: None,
         }
     }
 }
@@ -119,12 +122,26 @@ impl Timer {
         let mut queue = DelayQueue::new();
         let mut tasks = HashMap::new();
         let mut initialized = false;
+        let mut wall_clock_check = tokio::time::interval(Duration::from_secs(60));
+        wall_clock_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
             tokio::select! {
                 Some(expired) = queue.next(), if initialized => {
                     let uid = expired.into_inner();
                     Self::run_expired_task(&mut tasks, uid, command_tx.clone());
+                }
+
+                _ = wall_clock_check.tick(), if initialized => {
+                    let profiles_arc = profiles.data_arc();
+                    let now = chrono::Local::now().timestamp();
+                    Self::check_wall_clock_overdue(
+                        &mut queue,
+                        &mut tasks,
+                        profiles_arc.items.as_deref().unwrap_or_default(),
+                        now,
+                        &command_tx,
+                    );
                 }
 
                 command = command_rx.recv() => {
@@ -235,6 +252,7 @@ impl Timer {
 
     fn update_task_interval(queue: &mut DelayQueue<String>, uid: &str, state: &mut TaskState, schedule: &TaskSchedule) {
         state.interval_minutes = schedule.interval_minutes;
+        state.last_overdue_updated = None;
 
         if let Some(key) = state.key.as_ref() {
             queue.reset(key, schedule.first_delay);
@@ -250,6 +268,41 @@ impl Timer {
             schedule.interval_minutes,
             schedule.first_delay.as_secs()
         );
+    }
+
+    fn check_wall_clock_overdue(
+        queue: &mut DelayQueue<String>,
+        tasks: &mut HashMap<String, TaskState>,
+        items: &[PrfItem],
+        now: i64,
+        command_tx: &mpsc::UnboundedSender<TimerCommand>,
+    ) {
+        let mut due_uids = Vec::new();
+        for item in items {
+            let Some(uid) = item.uid.as_ref() else {
+                continue;
+            };
+            let Some(state) = tasks.get_mut(uid) else {
+                continue;
+            };
+            if state.running || state.retired || state.key.is_none() {
+                continue;
+            }
+            let Some(deadline) = TaskSchedule::reported_deadline(state.interval_minutes, item.updated) else {
+                continue;
+            };
+            let already_triggered = state.last_overdue_updated == item.updated;
+            if now >= deadline && !already_triggered {
+                if let Some(key) = state.key.take() {
+                    queue.remove(&key);
+                }
+                state.last_overdue_updated = item.updated;
+                due_uids.push(uid.clone());
+            }
+        }
+        for uid in due_uids {
+            Self::run_expired_task(tasks, uid, command_tx.clone());
+        }
     }
 
     fn run_expired_task(
@@ -654,5 +707,42 @@ mod tests {
             &["update-started", "terminal-result", "update-completed"]
         );
         Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wall_clock_overdue_triggers_once_and_does_not_spin_if_updated_unchanged() {
+        const UPDATED: usize = 1_700_000_000;
+        let mut queue = DelayQueue::new();
+        let mut tasks = HashMap::new();
+        let mut item = remote_profile("uid", Some(true), Some(60));
+        item.updated = Some(UPDATED);
+
+        let mut map = HashMap::new();
+        map.insert(
+            String::from("uid"),
+            TaskSchedule::new(60, Some(UPDATED), UPDATED as i64),
+        );
+        Timer::apply_timer_map(&mut queue, &mut tasks, map);
+
+        // Simulate sleep/wake jump: monotonic queue still has ~60m, but wall clock is past deadline.
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let after_deadline = (UPDATED as i64) + 3700;
+        Timer::check_wall_clock_overdue(&mut queue, &mut tasks, std::slice::from_ref(&item), after_deadline, &tx);
+
+        let state = tasks.get("uid").unwrap_or_else(|| unreachable!());
+        assert!(
+            state.running,
+            "overdue wall-clock check must start the update immediately"
+        );
+        assert!(state.key.is_none());
+
+        // Suppose update failed so `item.updated` stays unchanged and `finish_task` re-arms full interval.
+        Timer::finish_task(&mut queue, &mut tasks, String::from("uid"));
+        Timer::check_wall_clock_overdue(&mut queue, &mut tasks, &[item], after_deadline + 60, &tx);
+        let state = tasks.get("uid").unwrap_or_else(|| unreachable!());
+        assert!(
+            !state.running,
+            "failed run with unchanged `updated` must not spin on wall-clock ticks"
+        );
     }
 }

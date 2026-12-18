@@ -95,12 +95,15 @@ export function HomeFeature() {
   const currentTarget = isGlobal
     ? routing.globalOutbound
     : routing.defaultOutbound
+  const knownExitIp =
+    currentExitTelemetry?.observedExitIp ??
+    currentExitTelemetry?.baselineExitIp ??
+    null
   const outboundKey = [
     routing.mode,
     JSON.stringify(currentTarget),
     runtimeState?.mode ?? '',
-    currentExitTelemetry?.activePathObj ?? '',
-    currentExitTelemetry?.observedExitIp ?? '',
+    knownExitIp ?? '',
     verge?.verge_mixed_port ?? clashInfo?.mixed_port ?? '',
   ].join('|')
   const excludedSet = new Set(subscriptionExcludedNodes)
@@ -188,7 +191,7 @@ export function HomeFeature() {
         </Card>
       </div>
 
-      <IpInfoCard outboundKey={outboundKey} />
+      <IpInfoCard outboundKey={outboundKey} knownExitIp={knownExitIp} />
 
       <TrafficStatsCard />
 

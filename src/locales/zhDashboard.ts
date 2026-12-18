@@ -13,6 +13,8 @@ export const ZH_DASHBOARD = {
   ipTimezoneLabel: '时区',
   ipUnknown: '未知',
   ipAutoRefreshPrefix: '自动刷新: ',
+  ipRefreshing: '更新中…',
+  ipUpdatingFields: '地理信息刷新中…',
   ipLoading: '正在检测当前出口 IP…',
   ipLoadFailed: 'IP 检测失败',
   ipRetryBtn: '重试',
@@ -70,5 +72,7 @@ export const ZH_DASHBOARD = {
   scanOriginManualBackup: '自定义',
   scanOriginAuto1Hop: '自动单跳',
   scanOriginAuto2Hop: '自动双跳',
+  scanOriginAutoMultiPrefix: '自动 ',
+  scanOriginAutoMultiSuffix: ' 跳',
   scanOriginDirect: '直连',
 } as const

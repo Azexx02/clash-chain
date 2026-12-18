@@ -23,6 +23,7 @@ pub struct ExitGuardEngine<G, C = SystemClock> {
     pub(crate) probe: RwLock<ProbeSettings>,
     pub(crate) static_active_exit_ids: RwLock<BTreeSet<String>>,
     pub(crate) active_exit_ids: RwLock<BTreeSet<String>>,
+    pub(crate) inspected_exit_id: RwLock<Option<String>>,
     pub(crate) exits: RwLock<HashMap<String, Arc<Mutex<ExitGuardState>>>>,
     pub(crate) baselines: RwLock<HashMap<String, String>>,
     pub(crate) verified_ip_cache: RwLock<HashMap<(String, String), (String, u64)>>,
@@ -44,6 +45,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
             probe: RwLock::new(probe),
             static_active_exit_ids: RwLock::new(BTreeSet::new()),
             active_exit_ids: RwLock::new(BTreeSet::new()),
+            inspected_exit_id: RwLock::new(None),
             exits: RwLock::new(HashMap::new()),
             baselines: RwLock::new(HashMap::new()),
             verified_ip_cache: RwLock::new(HashMap::new()),
@@ -60,6 +62,11 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.change_tx.subscribe()
+    }
+
+    pub async fn set_inspected_exit_id(&self, exit_id: Option<String>) {
+        *self.inspected_exit_id.write().await = exit_id;
+        self.refresh_dynamic_active_set().await;
     }
 
     pub async fn sync_compilation(&self, compilation: &CompilationOutput, probe: ProbeSettings) {

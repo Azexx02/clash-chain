@@ -13,7 +13,8 @@ pub(crate) fn validate_graph_edges(exit: &ChainExitConfig, pool: &AssetPool) -> 
     for edge in edges {
         validate_single_edge(exit, edge, pool)?;
     }
-    ensure_acyclic(exit, edges)
+    ensure_acyclic(exit, edges)?;
+    ensure_max_relay_hops(exit, edges)
 }
 
 fn validate_single_edge(exit: &ChainExitConfig, edge: &ManualGraphEdge, pool: &AssetPool) -> Result<(), ChainError> {
@@ -167,6 +168,41 @@ fn endpoint_tiers(
                 )
             }),
         ),
+        GraphEndpoint::CustomGroup { group_id, instance_id } => (
+            t1_sources.iter().any(|s| {
+                matches!(
+                    s,
+                    RelaySourceItem::CustomGroup { group_id: gid, instance_id: iid, .. }
+                        if gid == group_id && iid == instance_id
+                )
+            }),
+            t2_sources.iter().any(|s| {
+                matches!(
+                    s,
+                    RelaySourceItem::CustomGroup { group_id: gid, instance_id: iid, .. }
+                        if gid == group_id && iid == instance_id
+                )
+            }),
+        ),
+        GraphEndpoint::CustomPackage {
+            package_id,
+            instance_id,
+        } => (
+            t1_sources.iter().any(|s| {
+                matches!(
+                    s,
+                    RelaySourceItem::CustomPackage { package_id: pid, instance_id: iid, .. }
+                        if pid == package_id && iid == instance_id
+                )
+            }),
+            t2_sources.iter().any(|s| {
+                matches!(
+                    s,
+                    RelaySourceItem::CustomPackage { package_id: pid, instance_id: iid, .. }
+                        if pid == package_id && iid == instance_id
+                )
+            }),
+        ),
         GraphEndpoint::Local | GraphEndpoint::Exit => (false, false),
     }
 }
@@ -208,4 +244,55 @@ fn has_cycle<'a>(
     }
     state.insert(node, 2);
     false
+}
+
+fn ensure_max_relay_hops(exit: &ChainExitConfig, edges: &[ManualGraphEdge]) -> Result<(), ChainError> {
+    let max_hops = usize::from(exit.relay_pool.max_hops.max(1));
+    let mut relay_adj: HashMap<&GraphEndpoint, Vec<&GraphEndpoint>> = HashMap::new();
+    let mut relay_nodes: Vec<&GraphEndpoint> = Vec::new();
+    let mut seen_nodes: HashSet<&GraphEndpoint> = HashSet::new();
+
+    for edge in edges {
+        if edge.from != GraphEndpoint::Local && edge.from != GraphEndpoint::Exit && seen_nodes.insert(&edge.from) {
+            relay_nodes.push(&edge.from);
+        }
+        if edge.to != GraphEndpoint::Local && edge.to != GraphEndpoint::Exit && seen_nodes.insert(&edge.to) {
+            relay_nodes.push(&edge.to);
+        }
+        if edge.from != GraphEndpoint::Local && edge.to != GraphEndpoint::Exit {
+            relay_adj.entry(&edge.from).or_default().push(&edge.to);
+        }
+    }
+
+    let mut memo: HashMap<&GraphEndpoint, usize> = HashMap::new();
+    for node in relay_nodes {
+        let len = longest_relay_chain(node, &relay_adj, &mut memo);
+        if len > max_hops {
+            return Err(ChainError::DagValidation {
+                exit_id: exit.id.clone(),
+                reason: format!("manual relay chain length {len} exceeds max_hops ({max_hops})"),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn longest_relay_chain<'a>(
+    node: &'a GraphEndpoint,
+    adj: &HashMap<&'a GraphEndpoint, Vec<&'a GraphEndpoint>>,
+    memo: &mut HashMap<&'a GraphEndpoint, usize>,
+) -> usize {
+    if let Some(&cached) = memo.get(node) {
+        return cached;
+    }
+    let best_next = adj.get(node).map_or(0, |nexts| {
+        nexts
+            .iter()
+            .map(|n| longest_relay_chain(n, adj, memo))
+            .max()
+            .unwrap_or(0)
+    });
+    let len = 1 + best_next;
+    memo.insert(node, len);
+    len
 }

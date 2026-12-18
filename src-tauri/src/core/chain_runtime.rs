@@ -1,7 +1,8 @@
 use crate::config::{Config, IProfiles};
 use crate::core::CoreManager;
 use crate::core::chain_gateway::{
-    TauriMihomoGateway, load_asset_pool, persist_clash_mode_setting, persist_workspace, sync_mihomo_desired_selections,
+    TauriMihomoGateway, close_connections_if_auto_close, load_asset_pool, persist_clash_mode_setting,
+    persist_workspace, sync_mihomo_desired_selections,
 };
 use crate::core::chain_probe_pool::{PROBE_SLOT_COUNT, allocate_probe_ports};
 use crate::core::chain_scan::ScanRegistry;
@@ -216,22 +217,28 @@ impl ChainRuntimeService {
     }
 
     pub async fn save_routing(&self, routing: ClientRoutingConfig) -> Result<ChainSnapshotView> {
-        self.mutate_workspace(|ws| {
-            ws.routing = routing;
-            Ok(())
-        })
-        .await
+        let view = self
+            .mutate_workspace(|ws| {
+                ws.routing = routing;
+                Ok(())
+            })
+            .await?;
+        close_connections_if_auto_close().await;
+        Ok(view)
     }
 
     pub async fn switch_default_outbound(&self, target: OutboundTarget) -> Result<ChainSnapshotView> {
-        self.mutate_workspace(|ws| {
-            match ws.routing.mode {
-                RoutingMode::Rule => ws.routing.default_outbound = target,
-                RoutingMode::Global => ws.routing.global_outbound = target,
-            }
-            Ok(())
-        })
-        .await
+        let view = self
+            .mutate_workspace(|ws| {
+                match ws.routing.mode {
+                    RoutingMode::Rule => ws.routing.default_outbound = target,
+                    RoutingMode::Global => ws.routing.global_outbound = target,
+                }
+                Ok(())
+            })
+            .await?;
+        close_connections_if_auto_close().await;
+        Ok(view)
     }
 
     pub async fn switch_routing_mode(&self, mode: RoutingMode) -> Result<ChainSnapshotView> {
@@ -252,12 +259,14 @@ impl ChainRuntimeService {
                 Ok(())
             })
             .await?;
+        close_connections_if_auto_close().await;
         announce(Refresh::Clash);
         Ok(view)
     }
 
     pub async fn upsert_exit(&self, exit: ChainExitConfig) -> Result<ChainSnapshotView> {
-        let pool = self.asset_pool.read().await.clone();
+        let groups = self.workspace.read().await.custom_groups.clone();
+        let pool = self.asset_pool.read().await.clone().with_custom_groups(&groups);
         validate_exit_dag_with_pool(&exit, &pool)?;
         self.mutate_workspace(move |ws| {
             let synced_board = ws.boards.iter_mut().find(|b| b.id == exit.board_id).map(|board| {

@@ -96,6 +96,26 @@ export const EN_WORKBENCH: WorkbenchMessageMap = {
   inspectorTopologyLabel: 'Relay Pool Topology',
   inspectorTierUnified: 'Single Relay Pool',
   inspectorTierSplit: '2-Tier Relays',
+  inspectorAdvancedTitle: 'Advanced Settings',
+  inspectorAdvancedHopUnit: 'H',
+  inspectorAdvancedAutoPrefix: 'Auto ',
+  inspectorMaxHopsLabel: 'Max Relay Hops (Group)',
+  inspectorMaxHops2: '2 Hops (Default)',
+  inspectorMaxHops3: '3 Hops',
+  inspectorMaxHops4: '4 Hops',
+  inspectorMaxHopsHint:
+    'Caps manual chain hops and same-package copies in this topology group.',
+  inspectorAutoMaxHopsLabel: 'Auto-Select Max Hops',
+  inspectorAutoMaxHops1: '1 Hop (Single Relay Only)',
+  inspectorAutoMaxHops2: '2 Hops (Default)',
+  inspectorAutoMaxHops3: '3 Hops (Not Recommended)',
+  inspectorAutoMaxHops4: '4 Hops (Not Recommended)',
+  inspectorAutoMaxHopsHint1:
+    'Auto-selects 1-hop relays only (disables auto 2-hop); manual links unaffected.',
+  inspectorAutoMaxHopsHint2:
+    'Default: auto-selects 1-hop and pruned 2-hop relays.',
+  inspectorAutoMaxHopsWarn:
+    'Not recommended: 3/4-hop auto routing adds probe load and latency (single pool only, strictly pruned).',
   inspectorDirectPolicyLabel: 'Direct-to-Exit Policy',
   inspectorDirectCandidate: 'Compete on RTT (Default)',
   inspectorDirectFallback: 'Fallback only',
@@ -159,4 +179,23 @@ export const EN_WORKBENCH: WorkbenchMessageMap = {
   scanPrunedPrefix: 'Pruned ',
   scanPrunedSuffix: ' unreachable first hops',
   scanCurrentPrefix: 'Current: ',
+
+  dropCustomGroupEmptyNotice:
+    'This custom proxy group has no physical member nodes and cannot be used as a relay package.',
+  customGroupCapsulePrefix: 'Group · ',
+  customGroupCapsuleSub: 'Custom proxy group package (physical members only)',
+  customPkgCapsulePrefix: 'Pkg · ',
+  customPkgCapsuleSub: 'Board custom node package',
+  newCustomPkgBtn: '+ Package',
+  customPkgNewTitle: 'New Custom Package',
+  customPkgEditTitle: 'Edit Custom Package',
+  customPkgDesc:
+    'Bundle physical relay nodes inside this workbench board without adding them to the asset pool.',
+  customPkgNameLabel: 'Package Name',
+  customPkgNamePlaceholder: 'e.g. HK-JP Relays',
+  customPkgTierLabel: 'Target Relay Pool',
+  customPkgMembersLabel: 'Select Physical Nodes',
+  customPkgSearchPlaceholder: 'Search node name or domain…',
+  customPkgEmptyNodes: 'No physical nodes available',
+  customPkgSaveBtn: 'Save Package',
 }

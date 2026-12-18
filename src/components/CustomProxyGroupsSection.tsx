@@ -1,4 +1,4 @@
-import { Layers, Pencil, Plus, Trash2 } from 'lucide-react'
+import { GripVertical, Layers, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import type { CustomProxyGroup } from '@/api/chain'
@@ -12,6 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { startAssetDrag } from '@/features/chain-workbench/dnd'
 import { useT } from '@/locales/messages'
 import { useTopologyStore } from '@/stores/topologyStore'
 
@@ -66,8 +67,27 @@ export function CustomProxyGroupsSection({
         {customGroups.map((group) => (
           <div
             key={group.id}
-            className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-2.5 py-2 text-xs"
+            draggable={compact}
+            onDragStart={
+              compact
+                ? (e) =>
+                    startAssetDrag(e, {
+                      kind: 'customGroup',
+                      groupId: group.id,
+                      label: group.name,
+                      hasPhysicalMembers: group.members.length > 0,
+                    })
+                : undefined
+            }
+            className={
+              compact
+                ? 'flex cursor-grab items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-2.5 py-2 text-xs transition-colors hover:border-primary/40 active:cursor-grabbing'
+                : 'flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 px-2.5 py-2 text-xs'
+            }
           >
+            {compact && (
+              <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="truncate font-medium text-foreground">
@@ -81,7 +101,11 @@ export function CustomProxyGroupsSection({
                 {t.customGroupMembersSuffix}
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div
+              className="flex shrink-0 items-center gap-1"
+              draggable={false}
+              onDragStart={(e) => e.stopPropagation()}
+            >
               <Button
                 size="sm"
                 variant="ghost"

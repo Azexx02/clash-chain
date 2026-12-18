@@ -1,27 +1,14 @@
 use crate::asset::{AssetPool, PhysicalNode};
 use crate::dag::{CompiledPath, build_compiled_path, push_unique_path};
-use crate::model::{ChainExitConfig, GraphEndpoint, ManualEdgePriority, ManualGraphEdge, NodeRef, RelayTierMode};
-use crate::pool_expand::{
-    expand_sources_filtered, nodes_conflict_for_chain, resolve_endpoint_nodes, same_single_package_only,
+use crate::graph_chain::{
+    collect_backward_anchored_chains, collect_coupled_chains, collect_forward_anchored_chains, combine_priority,
+    distinct_nodes, emit_endpoint_chain, origin_for,
 };
+use crate::model::{ChainExitConfig, GraphEndpoint, ManualEdgePriority, ManualGraphEdge, RelayTierMode};
+use crate::pool_expand::{expand_sources_filtered, resolve_endpoint_nodes, same_single_package_only};
 use crate::prune::{SPLIT_MAX_2HOP_PATHS, UNIFIED_MAX_2HOP_PATHS, collect_auto_paths};
 use crate::telemetry::PathOrigin;
 use std::collections::{HashMap, HashSet};
-
-const fn origin_for(priority: ManualEdgePriority) -> PathOrigin {
-    match priority {
-        ManualEdgePriority::Priority => PathOrigin::ManualPrimary,
-        ManualEdgePriority::Backup => PathOrigin::ManualBackup,
-    }
-}
-
-const fn combine_origin(a: ManualEdgePriority, b: ManualEdgePriority) -> PathOrigin {
-    if matches!((a, b), (ManualEdgePriority::Priority, ManualEdgePriority::Priority)) {
-        PathOrigin::ManualPrimary
-    } else {
-        PathOrigin::ManualBackup
-    }
-}
 
 pub(crate) fn has_custom_anchored_routes(exit: &ChainExitConfig) -> bool {
     exit.manual_route
@@ -116,45 +103,46 @@ fn compile_coupled_segments_case(
     out: &mut Vec<CompiledPath>,
 ) {
     let mut coupled_map: HashMap<(String, String), HashSet<(String, String)>> = HashMap::new();
-    let mut priority_pairs: Vec<(NodeRef, NodeRef)> = Vec::new();
-    let mut backup_pairs: Vec<(NodeRef, NodeRef)> = Vec::new();
     for edge in mid_edges {
         let from_nodes = resolve_endpoint_nodes(&edge.from, exit, pool, workspace_excluded);
         let to_nodes = resolve_endpoint_nodes(&edge.to, exit, pool, workspace_excluded);
         for u in &from_nodes {
             for v in &to_nodes {
-                if !distinct_nodes(u, v)
-                    || same_single_package_only(&u.source_id, &u.fingerprint, &v.source_id, &v.fingerprint, exit, pool)
+                if distinct_nodes(u, v)
+                    && !same_single_package_only(&u.source_id, &u.fingerprint, &v.source_id, &v.fingerprint, exit, pool)
                 {
-                    continue;
-                }
-                coupled_map
-                    .entry((u.source_id.clone(), u.fingerprint.clone()))
-                    .or_default()
-                    .insert((v.source_id.clone(), v.fingerprint.clone()));
-                if edge.priority == ManualEdgePriority::Priority {
-                    priority_pairs.push((u.to_node_ref(), v.to_node_ref()));
-                } else {
-                    backup_pairs.push((u.to_node_ref(), v.to_node_ref()));
+                    coupled_map
+                        .entry((u.source_id.clone(), u.fingerprint.clone()))
+                        .or_default()
+                        .insert((v.source_id.clone(), v.fingerprint.clone()));
                 }
             }
         }
     }
 
+    let max_hops = usize::from(exit.relay_pool.max_hops.max(1));
+    let chains = collect_coupled_chains(mid_edges, max_hops);
     let limit = if exit.relay_pool.tier_mode == RelayTierMode::Split2Tier {
         SPLIT_MAX_2HOP_PATHS
     } else {
         UNIFIED_MAX_2HOP_PATHS
     };
-    for (u, v) in priority_pairs.into_iter().take(limit) {
-        push_unique_path(
-            out,
-            seen,
-            build_compiled_path(exit, PathOrigin::ManualPrimary, vec![u, v]),
-        );
+    for (chain, prio) in &chains {
+        if *prio == ManualEdgePriority::Priority {
+            emit_endpoint_chain(
+                exit,
+                pool,
+                workspace_excluded,
+                chain,
+                PathOrigin::ManualPrimary,
+                limit,
+                seen,
+                out,
+            );
+        }
     }
 
-    // Emit unconstrained 1-hop auto paths (uncapped by entry domain) before backup coupled 2-hop paths.
+    // Emit unconstrained 1-hop auto paths (uncapped by entry domain) before backup coupled multi-hop paths.
     let rp = &exit.relay_pool;
     let tier1 = expand_sources_filtered(
         &rp.tier1_sources,
@@ -175,8 +163,19 @@ fn compile_coupled_segments_case(
         }
     }
 
-    for (u, v) in backup_pairs.into_iter().take(limit) {
-        push_unique_path(out, seen, build_compiled_path(exit, PathOrigin::Auto2Hop, vec![u, v]));
+    for (chain, prio) in &chains {
+        if *prio == ManualEdgePriority::Backup {
+            emit_endpoint_chain(
+                exit,
+                pool,
+                workspace_excluded,
+                chain,
+                PathOrigin::Auto2Hop,
+                limit,
+                seen,
+                out,
+            );
+        }
     }
     collect_auto_paths(exit, pool, workspace_excluded, &coupled_map, seen, out);
 }
@@ -192,6 +191,8 @@ fn compile_anchored_case(
     seen: &mut HashSet<String>,
     out: &mut Vec<CompiledPath>,
 ) {
+    let max_hops = usize::from(exit.relay_pool.max_hops.max(1));
+    let auto_max_hops = usize::from(exit.relay_pool.effective_auto_max_hops());
     let limit = if exit.relay_pool.tier_mode == RelayTierMode::Split2Tier {
         SPLIT_MAX_2HOP_PATHS
     } else {
@@ -202,17 +203,23 @@ fn compile_anchored_case(
 
     for e in entry_edges {
         let heads = resolve_endpoint_nodes(&e.to, exit, pool, workspace_excluded);
-        let mut outgoing: Vec<_> = mid_edges.iter().filter(|m| m.from == e.to).collect();
-        outgoing.sort_by_key(|m| matches!(m.priority, ManualEdgePriority::Backup));
-        if !outgoing.is_empty() {
-            for m in outgoing {
-                let tails = resolve_endpoint_nodes(&m.to, exit, pool, workspace_excluded);
-                emit_paired_manual(
+        if max_hops >= 2 && mid_edges.iter().any(|m| m.from == e.to) {
+            for (chain, prio) in collect_forward_anchored_chains(
+                &e.to,
+                e.priority,
+                mid_edges,
+                exit_edges,
+                exit,
+                pool,
+                workspace_excluded,
+                max_hops,
+            ) {
+                emit_endpoint_chain(
                     exit,
                     pool,
-                    &heads,
-                    &tails,
-                    combine_origin(e.priority, m.priority),
+                    workspace_excluded,
+                    &chain,
+                    origin_for(prio),
                     limit,
                     seen,
                     out,
@@ -223,16 +230,16 @@ fn compile_anchored_case(
         if exit_edges.is_empty() {
             let origin = origin_for(e.priority);
             emit_single_manual(exit, &heads, origin, seen, out);
-            if exit.relay_pool.max_hops >= 2 {
+            if auto_max_hops >= 2 {
                 emit_paired_manual(exit, pool, &heads, &tail_pool, origin, limit, seen, out);
             }
             continue;
         }
         for xe in exit_edges {
-            let origin = combine_origin(e.priority, xe.priority);
+            let origin = origin_for(combine_priority(e.priority, xe.priority));
             if xe.from == e.to {
                 emit_single_manual(exit, &heads, origin, seen, out);
-            } else {
+            } else if max_hops >= 2 {
                 let tails = resolve_endpoint_nodes(&xe.from, exit, pool, workspace_excluded);
                 emit_paired_manual(exit, pool, &heads, &tails, origin, limit, seen, out);
             }
@@ -244,17 +251,14 @@ fn compile_anchored_case(
 
     for xe in exit_edges {
         let tails = resolve_endpoint_nodes(&xe.from, exit, pool, workspace_excluded);
-        let mut incoming: Vec<_> = mid_edges.iter().filter(|m| m.to == xe.from).collect();
-        incoming.sort_by_key(|m| matches!(m.priority, ManualEdgePriority::Backup));
-        if !incoming.is_empty() {
-            for m in incoming {
-                let heads = resolve_endpoint_nodes(&m.from, exit, pool, workspace_excluded);
-                emit_paired_manual(
+        if max_hops >= 2 && mid_edges.iter().any(|m| m.to == xe.from) {
+            for (chain, prio) in collect_backward_anchored_chains(&xe.from, xe.priority, mid_edges, max_hops) {
+                emit_endpoint_chain(
                     exit,
                     pool,
-                    &heads,
-                    &tails,
-                    combine_origin(m.priority, xe.priority),
+                    workspace_excluded,
+                    &chain,
+                    origin_for(prio),
                     limit,
                     seen,
                     out,
@@ -263,7 +267,7 @@ fn compile_anchored_case(
         } else {
             let origin = origin_for(xe.priority);
             emit_single_manual(exit, &tails, origin, seen, out);
-            if exit.relay_pool.max_hops >= 2 {
+            if auto_max_hops >= 2 {
                 emit_paired_manual(exit, pool, &head_pool, &tails, origin, limit, seen, out);
             }
         }
@@ -332,17 +336,4 @@ fn emit_paired_manual(
             }
         }
     }
-}
-
-fn distinct_nodes(a: &PhysicalNode, b: &PhysicalNode) -> bool {
-    !nodes_conflict_for_chain(
-        &a.source_id,
-        &a.fingerprint,
-        &a.raw_name,
-        &a.entry_domain,
-        &b.source_id,
-        &b.fingerprint,
-        &b.raw_name,
-        &b.entry_domain,
-    )
 }

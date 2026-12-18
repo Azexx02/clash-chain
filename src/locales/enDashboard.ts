@@ -17,6 +17,8 @@ export const EN_DASHBOARD: DashboardMessageMap = {
   ipTimezoneLabel: 'Timezone',
   ipUnknown: 'Unknown',
   ipAutoRefreshPrefix: 'Auto refresh: ',
+  ipRefreshing: 'Refreshing…',
+  ipUpdatingFields: 'Refreshing geo info…',
   ipLoading: 'Checking current exit IP…',
   ipLoadFailed: 'IP check failed',
   ipRetryBtn: 'Retry',
@@ -74,5 +76,7 @@ export const EN_DASHBOARD: DashboardMessageMap = {
   scanOriginManualBackup: 'Custom',
   scanOriginAuto1Hop: 'Auto 1-Hop',
   scanOriginAuto2Hop: 'Auto 2-Hop',
+  scanOriginAutoMultiPrefix: 'Auto ',
+  scanOriginAutoMultiSuffix: '-Hop',
   scanOriginDirect: 'Direct',
 }

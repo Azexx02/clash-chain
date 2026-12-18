@@ -318,7 +318,7 @@ describe('chain-workbench layout, packages, priority edges & boards', () => {
     expect(SUBS[0]?.nodes).toHaveLength(2)
   })
 
-  it('scopes edges per exit within same board and removes bundled edges cleanly', () => {
+  it('keeps other exit manual edges visible while scoping auto routes to selected exit', () => {
     const exit1 = makeBaseExit()
     const exit2 = createDefaultChainExit(NODE_EXIT_2, [exit1])
     const wired = wire(exit1, LOCAL_DIRECT_NODE_ID, exitCanvasNodeId(exit1.id))
@@ -330,8 +330,13 @@ describe('chain-workbench layout, packages, priority edges & boards', () => {
       SUBS,
       new Set(),
     )
-    expect(edges).toHaveLength(1)
-    expect(edges[0]?.target).toBe(exitCanvasNodeId(exit2.id))
+    expect(edges).toHaveLength(2)
+    expect(
+      edges.filter((e) => e.data?.variant === 'auto').map((e) => e.target),
+    ).toEqual([exitCanvasNodeId(exit2.id)])
+    expect(
+      edges.find((e) => e.data?.variant === 'manual')?.data?.ownerExitId,
+    ).toBe(exit1.id)
     const cleaned = removeGraphEdges(wired, [
       wired.manualRoute.edges[0]?.id ?? '',
     ])

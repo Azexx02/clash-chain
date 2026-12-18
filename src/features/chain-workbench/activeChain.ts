@@ -1,5 +1,6 @@
 import type {
   ChainExit,
+  CustomProxyGroup,
   ExitTelemetry,
   GraphEndpoint,
   RelayPoolConfig,
@@ -26,6 +27,7 @@ export function isCollapsedPackageEndpoint(
   subscriptions: SubscriptionSummary[],
   expandedCapsules: ReadonlySet<string>,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): boolean {
   if (endpoint.kind !== 'node') return false
   const { tier1, tier2 } = collectSwimlaneRelayItems(relayPool)
@@ -45,6 +47,7 @@ export function isCollapsedPackageEndpoint(
         relayPool.exclude,
         exit.exitNode,
         workspaceExcluded,
+        customGroups,
       )
       if (members.some((m) => isSameNodeRef(m, endpoint.node))) return true
     }
@@ -60,6 +63,7 @@ function resolveActiveHopCanvasId(
   subscriptions: SubscriptionSummary[],
   expandedCapsules: ReadonlySet<string>,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): string | null {
   const { tier1, tier2 } = collectSwimlaneRelayItems(relayPool)
   const entries: ReadonlyArray<readonly [1 | 2, typeof tier1]> = [
@@ -83,6 +87,7 @@ function resolveActiveHopCanvasId(
         relayPool.exclude,
         exit.exitNode,
         workspaceExcluded,
+        customGroups,
       )
       const match = members.find((m) => m.displayName === hopName)
       if (match) {
@@ -102,6 +107,7 @@ export function resolveActiveChainIds(
   subscriptions: SubscriptionSummary[],
   expandedCapsules: ReadonlySet<string>,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): string[] | null {
   if (selectedExit.paused || !telemetry?.activePathId) return null
   const raw: string[] = [LOCAL_DIRECT_NODE_ID]
@@ -113,6 +119,7 @@ export function resolveActiveChainIds(
       subscriptions,
       expandedCapsules,
       workspaceExcluded,
+      customGroups,
     )
     if (!hid) return null
     raw.push(hid)
@@ -129,6 +136,7 @@ function endpointCoversCanvasId(
   subscriptions: SubscriptionSummary[],
   expandedCapsules: ReadonlySet<string>,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): boolean {
   const resolved = resolveEndpointNodeId(
     endpoint,
@@ -138,11 +146,15 @@ function endpointCoversCanvasId(
     expandedCapsules,
     true,
     workspaceExcluded,
+    customGroups,
   )
   if (!resolved) return false
   if (resolved === canvasId) return true
   if (
-    (endpoint.kind === 'subscription' || endpoint.kind === 'group') &&
+    (endpoint.kind === 'subscription' ||
+      endpoint.kind === 'group' ||
+      endpoint.kind === 'customGroup' ||
+      endpoint.kind === 'customPackage') &&
     resolved.startsWith('t')
   ) {
     return canvasId.startsWith(`pkg:${resolved.slice(1)}:`)
@@ -158,6 +170,7 @@ export function resolveActiveSegmentCategory(
   subscriptions: SubscriptionSummary[],
   expandedCapsules: ReadonlySet<string>,
   workspaceExcluded?: ReadonlySet<string>,
+  customGroups: CustomProxyGroup[] = [],
 ): RouteEdgeCategory {
   let matchedCustom = false
   for (const edge of selectedExit.manualRoute.edges) {
@@ -169,6 +182,7 @@ export function resolveActiveSegmentCategory(
       subscriptions,
       expandedCapsules,
       workspaceExcluded,
+      customGroups,
     )
     const coversDst = endpointCoversCanvasId(
       edge.to,
@@ -178,6 +192,7 @@ export function resolveActiveSegmentCategory(
       subscriptions,
       expandedCapsules,
       workspaceExcluded,
+      customGroups,
     )
     if (!coversSrc || !coversDst) continue
     if (edge.priority === 'priority') return 'priority'

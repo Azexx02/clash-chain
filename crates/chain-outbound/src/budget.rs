@@ -144,6 +144,11 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
 
     pub async fn refresh_dynamic_active_set(&self) -> BTreeSet<String> {
         let mut combined = self.static_active_exit_ids.read().await.clone();
+        if let Some(inspected) = self.inspected_exit_id.read().await.as_ref()
+            && self.exits.read().await.contains_key(inspected)
+        {
+            combined.insert(inspected.clone());
+        }
         if let Ok(Some(selected)) = self.gateway.get_group_selected("GLOBAL").await
             && let Some(exit_id) = parse_selector_exit_id(&selected)
         {
@@ -179,7 +184,7 @@ impl<G: MihomoGateway + 'static, C: Clock + 'static> ExitGuardEngine<G, C> {
                 )
             {
                 state.telemetry.state = ExitRuntimeState::Dormant;
-                state.telemetry.message = Some("Unselected; returned to Dormant (zero probing)".to_owned());
+                state.telemetry.message = Some("Standby; low-frequency liveness only".to_owned());
                 changed = true;
             }
             drop(state);

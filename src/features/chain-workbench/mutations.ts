@@ -221,27 +221,55 @@ export function removeMemberFromBoardPackage(
       nextExits: boardExits,
     }
   }
-  const token = `fp:${fingerprint}`
-  const nextExclude = target.exclude.includes(token)
-    ? target.exclude
-    : [...target.exclude, token]
-  const nextPool = updateCapsuleExcludeInPool(
-    pool,
-    tier,
-    sourceKey,
-    nextExclude,
-  )
 
-  const sameSubRemaining = [
+  let nextPool: RelayPoolConfig
+  if (target.kind === 'customPackage') {
+    const patchList = (items: RelaySourceItem[]) =>
+      items.map((item) =>
+        relaySourceKey(item) === sourceKey && item.kind === 'customPackage'
+          ? {
+              ...item,
+              nodes: item.nodes.filter((n) => n.fingerprint !== fingerprint),
+            }
+          : item,
+      )
+    nextPool =
+      tier === 2
+        ? { ...pool, tier2Sources: patchList(pool.tier2Sources) }
+        : { ...pool, tier1Sources: patchList(pool.tier1Sources) }
+  } else {
+    const token = `fp:${fingerprint}`
+    const nextExclude = target.exclude.includes(token)
+      ? target.exclude
+      : [...target.exclude, token]
+    nextPool = updateCapsuleExcludeInPool(pool, tier, sourceKey, nextExclude)
+  }
+
+  const allOtherSources = [
     ...nextPool.tier1Sources,
     ...nextPool.tier2Sources,
-  ].filter(
-    (it) =>
-      it.kind !== 'node' &&
-      relaySourceKey(it) !== sourceKey &&
-      it.source_id === target.source_id,
-  ).length
-  if (sameSubRemaining > 0) {
+  ].filter((it) => it.kind !== 'node' && relaySourceKey(it) !== sourceKey)
+
+  const stillPresentInOther = allOtherSources.some((it) => {
+    if (target.kind === 'subscription' || target.kind === 'group') {
+      return (
+        (it.kind === 'subscription' || it.kind === 'group') &&
+        it.source_id === target.source_id
+      )
+    }
+    if (target.kind === 'customGroup') {
+      return it.kind === 'customGroup' && it.group_id === target.group_id
+    }
+    if (target.kind === 'customPackage') {
+      return (
+        it.kind === 'customPackage' &&
+        it.nodes.some((n) => n.fingerprint === fingerprint)
+      )
+    }
+    return false
+  })
+
+  if (stillPresentInOther) {
     return {
       nextPool,
       nextSharedEdges: sharedEdges,
@@ -249,10 +277,16 @@ export function removeMemberFromBoardPackage(
     }
   }
 
-  const keepsFp = (ep: GraphEndpoint) =>
-    ep.kind !== 'node' ||
-    ep.node.sourceId !== target.source_id ||
-    ep.node.fingerprint !== fingerprint
+  const keepsFp = (ep: GraphEndpoint) => {
+    if (ep.kind !== 'node') return true
+    if (target.kind === 'subscription' || target.kind === 'group') {
+      return (
+        ep.node.sourceId !== target.source_id ||
+        ep.node.fingerprint !== fingerprint
+      )
+    }
+    return ep.node.fingerprint !== fingerprint
+  }
   const nextSharedEdges = sharedEdges.filter(
     (e) => keepsFp(e.from) && keepsFp(e.to),
   )
@@ -280,7 +314,7 @@ export function snapshotPackageExclusions(
   item: RelaySourceItem,
   excludedTokens: ReadonlySet<string>,
 ): RelaySourceItem {
-  if (item.kind === 'node') return item
+  if (item.kind !== 'subscription' && item.kind !== 'group') return item
   const snapped: string[] = []
   for (const token of excludedTokens) {
     const idx = token.indexOf(':')

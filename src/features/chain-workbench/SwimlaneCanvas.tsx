@@ -5,14 +5,12 @@ import {
   ReactFlow,
   useReactFlow,
 } from '@xyflow/react'
-import { Lock } from 'lucide-react'
-import { type DragEvent, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import type {
   ChainExit,
-  ManualGraphEdge,
+  CustomProxyGroup,
   NodeRef,
-  RelayPoolConfig,
   SubscriptionSummary,
   WorkbenchBoard,
 } from '@/api/chain'
@@ -26,25 +24,23 @@ import {
   RelayCapsuleNode,
 } from '@/features/chain-workbench/components/SwimlaneNodes'
 import { useCanvasActions } from '@/features/chain-workbench/components/useCanvasActions'
-import { useEdgeHotkeyEffect } from '@/features/chain-workbench/components/useCanvasBindings'
 import {
-  type DropZone,
-  WORKBENCH_DND_MIME,
-  evaluateCanvasDrop,
-  resolveZoneFromFlowX,
-} from '@/features/chain-workbench/dnd'
-import { DropZoneOverlay } from '@/features/chain-workbench/DropZoneOverlay'
+  useEdgeHotkeyEffect,
+  useWorkbenchContextEvents,
+} from '@/features/chain-workbench/components/useCanvasBindings'
+import { usePackageActions } from '@/features/chain-workbench/components/usePackageActions'
+import { CustomPackageDialog } from '@/features/chain-workbench/CustomPackageDialog'
+import type { DropZone } from '@/features/chain-workbench/dnd'
+import {
+  BoardEmptyState,
+  DropZoneOverlay,
+} from '@/features/chain-workbench/DropZoneOverlay'
 import { buildWorkbenchEdges } from '@/features/chain-workbench/edges'
 import {
   type WorkbenchEdge,
   type WorkbenchNode,
   computeSwimlaneLayout,
 } from '@/features/chain-workbench/layout'
-import {
-  addRelaySourceToPool,
-  snapshotPackageExclusions,
-  syncPoolToBoardExits,
-} from '@/features/chain-workbench/mutations'
 import { useT } from '@/locales/messages'
 import { useTelemetryStore } from '@/stores/telemetryStore'
 
@@ -57,6 +53,7 @@ const NODE_TYPES = {
 } as const
 
 const EDGE_TYPES = { routeEdge: RouteEdge } as const
+const MIDDLE_MOUSE_PAN: number[] = [1]
 
 interface SwimlaneCanvasProps {
   boards: WorkbenchBoard[]
@@ -64,6 +61,7 @@ interface SwimlaneCanvasProps {
   allExits: ChainExit[]
   boardExits: ChainExit[]
   subscriptions: SubscriptionSummary[]
+  customGroups: CustomProxyGroup[]
   dropExcludedSet: ReadonlySet<string>
   selectedExit: ChainExit | null
   selectedExitId: string | null
@@ -85,6 +83,7 @@ export function SwimlaneCanvas({
   allExits,
   boardExits,
   subscriptions,
+  customGroups,
   dropExcludedSet,
   selectedExit,
   selectedExitId,
@@ -112,6 +111,7 @@ export function SwimlaneCanvas({
     setSelectedEdgeId,
     mutateActivePool,
     handleUndo,
+    handleCollapseAll,
     handleToggleExpand,
     handleRemoveRelay,
     handleRemoveMember,
@@ -126,10 +126,10 @@ export function SwimlaneCanvas({
     allExits,
     boardExits,
     subscriptions,
+    customGroups,
     selectedExit,
     selectedExitId,
     onSelectExit,
-    onCreateBoard,
     onSaveBoards,
   })
 
@@ -154,17 +154,63 @@ export function SwimlaneCanvas({
         expandedCapsules,
         undefined,
         t,
+        customGroups,
       ),
     [
       boardExits,
-      selectedExitId,
-      relayPool,
-      subscriptions,
-      layoutCallbacks,
+      customGroups,
       expandedCapsules,
+      layoutCallbacks,
+      relayPool,
+      selectedExitId,
+      subscriptions,
       t,
     ],
   )
+
+  const {
+    packageDialogOpen,
+    editingPackage,
+    handleOpenNewPackage,
+    handleEditCustomPackage,
+    handleClosePackageDialog,
+    handleSaveCustomPackage,
+    handleDuplicateRelay,
+    nodesWithDrag,
+    handleNodesChange,
+    handleNodeDrag,
+    handleNodeDragStop,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+  } = usePackageActions({
+    relayPool,
+    splitMode,
+    subscriptions,
+    customGroups,
+    dropExcludedSet,
+    nodes,
+    mutateActivePool,
+    screenToFlowPosition,
+    onCreateExit,
+    setDragZone,
+    setDropNotice,
+  })
+
+  useWorkbenchContextEvents({
+    selectedExit,
+    boardExits,
+    onUndo: handleUndo,
+    onCollapseAll: handleCollapseAll,
+    onCreateBoard,
+    onToggleExpand: handleToggleExpand,
+    onRemoveRelay: handleRemoveRelay,
+    onDuplicateRelay: handleDuplicateRelay,
+    onEditCustomPackage: handleEditCustomPackage,
+    onNewCustomPackage: handleOpenNewPackage,
+    onDeleteEdge: handleDeleteEdge,
+    onTogglePriority: handleTogglePriority,
+  })
 
   const selectedTelemetry = selectedExit
     ? (telemetryByExit[selectedExit.id] ?? null)
@@ -189,62 +235,24 @@ export function SwimlaneCanvas({
         },
         undefined,
         t,
+        customGroups,
       ).map((edge) => ({ ...edge, selected: edge.id === selectedEdgeId })),
     [
       boardExits,
-      selectedExitId,
-      relayPool,
-      selectedTelemetry,
-      subscriptions,
+      customGroups,
       expandedCapsules,
       handleDeleteEdge,
       handleTogglePriority,
-      t,
+      relayPool,
       selectedEdgeId,
+      selectedExitId,
+      selectedTelemetry,
+      subscriptions,
+      t,
     ],
   )
 
   useEdgeHotkeyEffect(edges, bindEdgeHotkeys)
-
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'copy'
-    const flowPos = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-    setDragZone(resolveZoneFromFlowX(flowPos.x, splitMode))
-  }
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    setDragZone(null)
-    setDropNotice(null)
-    const raw =
-      event.dataTransfer.getData(WORKBENCH_DND_MIME) ||
-      event.dataTransfer.getData('text/plain')
-    const flowPos = screenToFlowPosition({ x: event.clientX, y: event.clientY })
-    const outcome = evaluateCanvasDrop(raw, flowPos.x, splitMode)
-    if (outcome.kind === 'notice') setDropNotice(outcome.message)
-    else if (outcome.kind === 'createExit') onCreateExit(outcome.node)
-    else if (outcome.kind === 'addRelay') {
-      mutateActivePool(
-        (
-          pool: RelayPoolConfig,
-          sharedEdges: ManualGraphEdge[],
-          exits: ChainExit[],
-        ) => {
-          const nextPool = addRelaySourceToPool(
-            pool,
-            outcome.tier,
-            snapshotPackageExclusions(outcome.item, dropExcludedSet),
-          )
-          return {
-            nextPool,
-            nextSharedEdges: sharedEdges,
-            nextExits: syncPoolToBoardExits(nextPool, exits),
-          }
-        },
-      )
-    }
-  }
 
   return (
     <div
@@ -259,6 +267,7 @@ export function SwimlaneCanvas({
         activeRouteRttMs={activeRouteRttMs}
         onSelectBoard={onSelectBoard}
         onCreateBoard={onCreateBoard}
+        onCreatePackage={handleOpenNewPackage}
         onRenameBoard={onRenameBoard}
         onDeleteBoard={onDeleteBoard}
         onUndo={handleUndo}
@@ -271,52 +280,29 @@ export function SwimlaneCanvas({
       <div
         className="relative min-h-0 flex-1"
         onDragOver={handleDragOver}
-        onDragLeave={(e) => {
-          if (
-            !(
-              e.relatedTarget instanceof Node &&
-              e.currentTarget.contains(e.relatedTarget)
-            )
-          ) {
-            setDragZone(null)
-          }
-        }}
+        onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
         {boardExits.length === 0 &&
         relayPool.tier1Sources.length === 0 &&
         relayPool.tier2Sources.length === 0 ? (
-          <>
-            {dragZone !== null ? (
-              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/40 p-4">
-                <div className="flex h-full w-full items-center justify-center rounded-lg border-2 border-dashed border-primary bg-primary/10 text-xs font-medium text-primary">
-                  {t.dropEmptyHintPrefix}
-                  {activeBoard.name}
-                  {t.dropEmptyHintSuffix}
-                </div>
-              </div>
-            ) : null}
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-              <Lock className="h-8 w-8 text-muted-foreground" />
-              <p className="text-sm font-medium text-foreground">
-                {t.boardEmptyTitlePrefix}
-                {activeBoard.name}
-                {t.boardEmptyTitleSuffix}
-              </p>
-              <p className="max-w-sm text-xs text-muted-foreground">
-                {t.boardEmptyDesc}
-              </p>
-            </div>
-          </>
+          <BoardEmptyState
+            boardName={activeBoard.name}
+            dragging={dragZone !== null}
+          />
         ) : (
           <ReactFlow<WorkbenchNode, WorkbenchEdge>
-            nodes={nodes}
+            nodes={nodesWithDrag}
             edges={edges}
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             connectionMode={ConnectionMode.Loose}
+            panOnDrag={MIDDLE_MOUSE_PAN}
             isValidConnection={checkConnection}
             onConnect={handleConnect}
+            onNodesChange={handleNodesChange}
+            onNodeDrag={handleNodeDrag}
+            onNodeDragStop={handleNodeDragStop}
             onEdgeClick={(_e, edge) =>
               setSelectedEdgeId(edge.data?.deletable ? edge.id : null)
             }
@@ -339,6 +325,16 @@ export function SwimlaneCanvas({
           </ReactFlow>
         )}
       </div>
+      <CustomPackageDialog
+        open={packageDialogOpen}
+        splitMode={splitMode}
+        initialTier={1}
+        editing={editingPackage}
+        subscriptions={subscriptions}
+        excludedTokens={dropExcludedSet}
+        onClose={handleClosePackageDialog}
+        onSave={handleSaveCustomPackage}
+      />
     </div>
   )
 }

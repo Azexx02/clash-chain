@@ -7,7 +7,7 @@ use crate::model::{
     RelayTierMode,
 };
 use crate::pool_expand::{expand_sources_filtered, hop_conflicts_with_node};
-use crate::prune_2hop::emit_pruned_2hop;
+use crate::prune_2hop::{emit_pruned_2hop, emit_unified_multi_hop};
 use crate::telemetry::PathOrigin;
 use std::collections::{HashMap, HashSet};
 
@@ -115,13 +115,13 @@ fn collect_manual_paths(
         match (spec.mode, hops.as_slice()) {
             (ManualPathMode::FixedEntry, [entry_hop]) => {
                 push_unique_path(out, seen, build_compiled_path(exit, origin, vec![entry_hop.clone()]));
-                if exit.relay_pool.max_hops >= 2 {
+                if exit.relay_pool.effective_auto_max_hops() >= 2 {
                     expand_fixed_anchor_2hop(exit, pool, workspace_excluded, origin, entry_hop, true, seen, out);
                 }
             }
             (ManualPathMode::FixedExit, [exit_hop]) => {
                 push_unique_path(out, seen, build_compiled_path(exit, origin, vec![exit_hop.clone()]));
-                if exit.relay_pool.max_hops >= 2 {
+                if exit.relay_pool.effective_auto_max_hops() >= 2 {
                     expand_fixed_anchor_2hop(exit, pool, workspace_excluded, origin, exit_hop, false, seen, out);
                 }
             }
@@ -266,8 +266,9 @@ pub(crate) fn collect_auto_paths_with_hints(
         tier2_sources,
         exclude,
         max_per_entry,
-        max_hops,
+        ..
     } = &exit.relay_pool;
+    let effective_auto = exit.relay_pool.effective_auto_max_hops();
 
     let mut tier1_all = expand_sources_filtered(tier1_sources, exclude, workspace_excluded, 0, &exit.exit_node, pool);
     tier1_all.sort_by_key(|n| crate::pool_slots::is_loopback_host(&n.entry_domain));
@@ -284,7 +285,7 @@ pub(crate) fn collect_auto_paths_with_hints(
         );
     }
 
-    if *max_hops < 2 {
+    if effective_auto < 2 {
         return;
     }
     let mut tier1 = expand_sources_filtered(
@@ -301,6 +302,7 @@ pub(crate) fn collect_auto_paths_with_hints(
         RelayTierMode::Unified => {
             let (s1, s2) = select_smart_2hop_pools(&tier1, exit_phys, UNIFIED_MAX_K1, UNIFIED_MAX_K2, hints);
             emit_pruned_2hop(exit, pool, &s1, &s2, coupled_next, UNIFIED_MAX_2HOP_PATHS, seen, out);
+            emit_unified_multi_hop(exit, pool, &tier1, &s1, &s2, coupled_next, effective_auto, seen, out);
         }
         RelayTierMode::Split2Tier => {
             let tier2 = expand_sources_filtered(

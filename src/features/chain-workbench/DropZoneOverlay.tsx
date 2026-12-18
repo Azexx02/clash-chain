@@ -1,4 +1,5 @@
 import { ViewportPortal } from '@xyflow/react'
+import { Lock } from 'lucide-react'
 
 import type { ChainExit, RelayPoolConfig } from '@/api/chain'
 import {
@@ -50,5 +51,39 @@ export function DropZoneOverlay({
         })}
       </div>
     </ViewportPortal>
+  )
+}
+
+export function BoardEmptyState({
+  boardName,
+  dragging,
+}: {
+  boardName: string
+  dragging: boolean
+}) {
+  const t = useT()
+  return (
+    <>
+      {dragging ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/40 p-4">
+          <div className="flex h-full w-full items-center justify-center rounded-lg border-2 border-dashed border-primary bg-primary/10 text-xs font-medium text-primary">
+            {t.dropEmptyHintPrefix}
+            {boardName}
+            {t.dropEmptyHintSuffix}
+          </div>
+        </div>
+      ) : null}
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <Lock className="h-8 w-8 text-muted-foreground" />
+        <p className="text-sm font-medium text-foreground">
+          {t.boardEmptyTitlePrefix}
+          {boardName}
+          {t.boardEmptyTitleSuffix}
+        </p>
+        <p className="max-w-sm text-xs text-muted-foreground">
+          {t.boardEmptyDesc}
+        </p>
+      </div>
+    </>
   )
 }

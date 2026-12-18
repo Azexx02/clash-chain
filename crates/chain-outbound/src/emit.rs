@@ -34,20 +34,25 @@ pub(crate) fn emit_path_proxies(path: &CompiledPath, exit_phys: &PhysicalNode, p
             m.insert(Value::from("dialer-proxy"), Value::from(r1_phys.effective_proxy_name()));
             out.push(Value::Mapping(m));
         }
-        [r1, r2, ..] => {
-            let (Some(r1_phys), Some(r2_phys), Some(r2_obj)) =
-                (pool.find_node(r1), pool.find_node(r2), &path.helper_r2_obj_name)
-            else {
+        hops => {
+            let Some(phys_hops): Option<Vec<&PhysicalNode>> = hops.iter().map(|h| pool.find_node(h)).collect() else {
                 return;
             };
-            let mut hop2 = r2_phys.raw_mapping.clone();
-            hop2.insert(Value::from("name"), Value::from(r2_obj.clone()));
-            hop2.insert(Value::from("dialer-proxy"), Value::from(r1_phys.effective_proxy_name()));
-            out.push(Value::Mapping(hop2));
-
+            if path.helper_obj_names.len() < phys_hops.len() - 1 {
+                return;
+            }
+            let mut prev_proxy = phys_hops[0].effective_proxy_name().to_owned();
+            for (idx, hop_phys) in phys_hops.iter().enumerate().skip(1) {
+                let helper_name = &path.helper_obj_names[idx - 1];
+                let mut hop_map = hop_phys.raw_mapping.clone();
+                hop_map.insert(Value::from("name"), Value::from(helper_name.clone()));
+                hop_map.insert(Value::from("dialer-proxy"), Value::from(prev_proxy.clone()));
+                out.push(Value::Mapping(hop_map));
+                prev_proxy.clone_from(helper_name);
+            }
             let mut exit_map = exit_phys.raw_mapping.clone();
             exit_map.insert(Value::from("name"), Value::from(path.obj_name.clone()));
-            exit_map.insert(Value::from("dialer-proxy"), Value::from(r2_obj.clone()));
+            exit_map.insert(Value::from("dialer-proxy"), Value::from(prev_proxy));
             out.push(Value::Mapping(exit_map));
         }
     }

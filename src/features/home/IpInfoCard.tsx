@@ -1,14 +1,11 @@
 import { Eye, EyeOff, MapPin, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
-import { type IpInfoView, fetchIpInfo } from '@/api/dashboard'
-import { normalizeCommandError } from '@/api/tauri'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 import { useT } from '@/locales/messages'
-
-const AUTO_REFRESH_SECS = 300
+import { IP_AUTO_REFRESH_SECS, useIpInfoStore } from '@/stores/ipInfoStore'
 
 function countryFlagEmoji(code: string): string {
   const upper = code.trim().toUpperCase()
@@ -19,65 +16,57 @@ function countryFlagEmoji(code: string): string {
   )
 }
 
-interface IpInfoCardProps {
-  outboundKey: string
+function computeRemainingSecs(fetchedAt: number | null, nowMs: number): number {
+  if (fetchedAt === null) return IP_AUTO_REFRESH_SECS
+  const elapsed = Math.max(0, Math.floor((nowMs - fetchedAt) / 1000))
+  return Math.max(0, IP_AUTO_REFRESH_SECS - elapsed)
 }
 
-export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
+interface IpInfoCardProps {
+  outboundKey: string
+  knownExitIp: string | null
+}
+
+export function IpInfoCard({ outboundKey, knownExitIp }: IpInfoCardProps) {
   const t = useT()
-  const [info, setInfo] = useState<IpInfoView | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const info = useIpInfoStore((s) => s.info)
+  const isPartial = useIpInfoStore((s) => s.isPartial)
+  const fetchedAt = useIpInfoStore((s) => s.fetchedAt)
+  const loading = useIpInfoStore((s) => s.loading)
+  const error = useIpInfoStore((s) => s.error)
+  const refreshIp = useIpInfoStore((s) => s.refreshIp)
+
   const [showIp, setShowIp] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [remaining, setRemaining] = useState(AUTO_REFRESH_SECS)
-  const requestSeqRef = useRef(0)
-
-  const refresh = useCallback(async () => {
-    const seq = ++requestSeqRef.current
-    setLoading(true)
-    setError(null)
-    try {
-      const next = await fetchIpInfo()
-      if (seq === requestSeqRef.current) {
-        setInfo(next)
-        setRemaining(AUTO_REFRESH_SECS)
-      }
-    } catch (err) {
-      if (seq === requestSeqRef.current) {
-        setError(normalizeCommandError(err))
-      }
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [])
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const remaining = computeRemainingSecs(fetchedAt, nowMs)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void refresh()
+      void refreshIp(outboundKey, knownExitIp, false)
     }, 350)
     return () => {
       window.clearTimeout(timer)
     }
-  }, [refresh, outboundKey])
+  }, [knownExitIp, outboundKey, refreshIp])
 
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.hidden) return
-      setRemaining((prev) => {
-        if (prev <= 1) {
-          void refresh()
-          return AUTO_REFRESH_SECS
-        }
-        return prev - 1
-      })
+      const now = Date.now()
+      setNowMs(now)
+      const next = computeRemainingSecs(
+        useIpInfoStore.getState().fetchedAt,
+        now,
+      )
+      if (next <= 0 && !useIpInfoStore.getState().loading) {
+        void refreshIp(outboundKey, knownExitIp, true)
+      }
     }, 1000)
     return () => {
       window.clearInterval(interval)
     }
-  }, [refresh])
+  }, [knownExitIp, outboundKey, refreshIp])
 
   const handleCopyIp = async () => {
     if (!info?.ip) return
@@ -90,18 +79,22 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
     }
   }
 
+  const pendingFieldText =
+    isPartial && loading ? t.ipUpdatingFields : t.ipUnknown
+
   const locationText =
     [info?.city, info?.region, info?.country]
       .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
-      .join(', ') || t.ipUnknown
+      .join(', ') || pendingFieldText
 
-  const coordsText = info
-    ? [
-        info.countryCode || '--',
-        info.longitude != null ? info.longitude.toFixed(2) : '0.00',
-        info.latitude != null ? info.latitude.toFixed(2) : '0.00',
-      ].join(', ')
-    : ''
+  const coordsText =
+    info && !isPartial
+      ? [
+          info.countryCode || '--',
+          info.longitude != null ? info.longitude.toFixed(2) : '0.00',
+          info.latitude != null ? info.latitude.toFixed(2) : '0.00',
+        ].join(', ')
+      : ''
 
   return (
     <Card>
@@ -114,6 +107,11 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
             <h2 className="text-sm font-semibold text-foreground">
               {t.ipCardTitle}
             </h2>
+            {loading && info && (
+              <span className="text-[11px] text-muted-foreground">
+                {t.ipRefreshing}
+              </span>
+            )}
           </div>
           <Button
             variant="ghost"
@@ -122,7 +120,7 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
             disabled={loading}
             title={t.ipRefreshTip}
             onClick={() => {
-              void refresh()
+              void refreshIp(outboundKey, knownExitIp, true)
             }}
           >
             <RefreshCw
@@ -140,7 +138,7 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
               size="sm"
               variant="outline"
               onClick={() => {
-                void refresh()
+                void refreshIp(outboundKey, knownExitIp, true)
               }}
             >
               {t.ipRetryBtn}
@@ -153,7 +151,9 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
                 <span>{countryFlagEmoji(info.countryCode)}</span>
-                <span className="truncate">{info.country || t.ipUnknown}</span>
+                <span className="truncate">
+                  {info.country || pendingFieldText}
+                </span>
               </div>
               <div className="flex items-center gap-1.5 text-muted-foreground">
                 <span>{t.ipLabel}:</span>
@@ -186,7 +186,11 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
               <div className="text-muted-foreground">
                 {t.ipAsnLabel}:{' '}
                 <span className="font-mono text-foreground">
-                  {info.asn > 0 ? `AS${info.asn}` : 'N/A'}
+                  {info.asn > 0
+                    ? `AS${info.asn}`
+                    : isPartial && loading
+                      ? '…'
+                      : 'N/A'}
                 </span>
               </div>
             </div>
@@ -195,13 +199,13 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
               <div className="truncate">
                 {t.ipIspLabel}:{' '}
                 <span className="text-foreground">
-                  {info.isp || t.ipUnknown}
+                  {info.isp || pendingFieldText}
                 </span>
               </div>
               <div className="truncate">
                 {t.ipOrgLabel}:{' '}
                 <span className="text-foreground">
-                  {info.org || t.ipUnknown}
+                  {info.org || pendingFieldText}
                 </span>
               </div>
               <div className="truncate">
@@ -211,7 +215,7 @@ export function IpInfoCard({ outboundKey }: IpInfoCardProps) {
               <div className="truncate">
                 {t.ipTimezoneLabel}:{' '}
                 <span className="text-foreground">
-                  {info.timezone || t.ipUnknown}
+                  {info.timezone || pendingFieldText}
                 </span>
               </div>
             </div>

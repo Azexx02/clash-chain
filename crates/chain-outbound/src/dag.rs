@@ -13,7 +13,7 @@ pub struct CompiledPath {
     pub path_id: String,
     pub exit_id: String,
     pub obj_name: String,
-    pub helper_r2_obj_name: Option<String>,
+    pub helper_obj_names: Vec<String>,
     pub origin: PathOrigin,
     pub hops: Vec<NodeRef>,
     pub entry_domain: String,
@@ -96,7 +96,7 @@ pub fn validate_exit_dag_with_pool(exit: &ChainExitConfig, pool: &AssetPool) -> 
 }
 
 fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &str) -> Result<(), ChainError> {
-    let max_hops = usize::from(exit.relay_pool.max_hops.max(2));
+    let max_hops = usize::from(exit.relay_pool.max_hops.max(1));
     match spec.mode {
         ManualPathMode::Exact => {
             if spec.hops.len() > max_hops {
@@ -123,6 +123,12 @@ fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &s
             }
         }
         ManualPathMode::FixedEnds | ManualPathMode::FixedSegment => {
+            if max_hops < 2 {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!("{label} 2-hop constraint route requires max_hops >= 2"),
+                });
+            }
             if spec.hops.len() != 2 {
                 return Err(ChainError::DagValidation {
                     exit_id: exit.id.clone(),
@@ -148,21 +154,23 @@ fn validate_manual_path(exit: &ChainExitConfig, spec: &ManualPathSpec, label: &s
             });
         }
     }
-    if let [h1, h2] = spec.hops.as_slice() {
-        if h1.identity_key() == h2.identity_key() || h1.fingerprint == h2.fingerprint {
-            return Err(ChainError::DagValidation {
-                exit_id: exit.id.clone(),
-                reason: format!("{label} route repeats relay '{}'", h1.display_name),
-            });
-        }
-        if !h1.entry_domain.is_empty() && h1.entry_domain == h2.entry_domain {
-            return Err(ChainError::DagValidation {
-                exit_id: exit.id.clone(),
-                reason: format!(
-                    "{label} route chains two relays on the same entry host '{}'",
-                    h1.entry_domain
-                ),
-            });
+    for (idx, h1) in spec.hops.iter().enumerate() {
+        for h2 in &spec.hops[idx + 1..] {
+            if h1.identity_key() == h2.identity_key() || h1.fingerprint == h2.fingerprint {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!("{label} route repeats relay '{}'", h1.display_name),
+                });
+            }
+            if !h1.entry_domain.is_empty() && h1.entry_domain == h2.entry_domain {
+                return Err(ChainError::DagValidation {
+                    exit_id: exit.id.clone(),
+                    reason: format!(
+                        "{label} route chains two relays on the same entry host '{}'",
+                        h1.entry_domain
+                    ),
+                });
+            }
         }
     }
     Ok(())
@@ -197,22 +205,29 @@ pub(crate) fn push_unique_path(out: &mut Vec<CompiledPath>, seen: &mut HashSet<S
 pub(crate) fn build_compiled_path(exit: &ChainExitConfig, origin: PathOrigin, hops: Vec<NodeRef>) -> CompiledPath {
     let path_id = compute_path_id(&exit.exit_node, &hops);
     let short = &path_id[..8];
-    let (obj_name, helper_r2_obj_name) = match (origin, hops.len()) {
+    let (obj_name, helper_obj_names) = match (origin, hops.len()) {
         (PathOrigin::Direct, _) | (PathOrigin::ManualPrimary | PathOrigin::ManualBackup, 0) => {
-            (format!("{}{}.direct", RESERVED_OBJECT_PREFIX, exit.id), None)
+            (format!("{}{}.direct", RESERVED_OBJECT_PREFIX, exit.id), Vec::new())
         }
         (PathOrigin::ManualPrimary | PathOrigin::ManualBackup, 1) => {
-            (format!("{}{}.u.{short}", RESERVED_OBJECT_PREFIX, exit.id), None)
+            (format!("{}{}.u.{short}", RESERVED_OBJECT_PREFIX, exit.id), Vec::new())
         }
-        (PathOrigin::ManualPrimary | PathOrigin::ManualBackup, _) => (
+        (PathOrigin::ManualPrimary | PathOrigin::ManualBackup, n) => (
             format!("{}{}.u.{short}", RESERVED_OBJECT_PREFIX, exit.id),
-            Some(format!("{}{}.r2.{short}", RESERVED_OBJECT_PREFIX, exit.id)),
+            (2..=n)
+                .map(|idx| format!("{}{}.r{idx}.{short}", RESERVED_OBJECT_PREFIX, exit.id))
+                .collect(),
         ),
-        (PathOrigin::Auto1Hop, _) => (format!("{}{}.p1.{short}", RESERVED_OBJECT_PREFIX, exit.id), None),
-        (PathOrigin::Auto2Hop, _) => (
-            format!("{}{}.p2.{short}", RESERVED_OBJECT_PREFIX, exit.id),
-            Some(format!("{}{}.r2.{short}", RESERVED_OBJECT_PREFIX, exit.id)),
-        ),
+        (PathOrigin::Auto1Hop, _) => (format!("{}{}.p1.{short}", RESERVED_OBJECT_PREFIX, exit.id), Vec::new()),
+        (PathOrigin::Auto2Hop, n) => {
+            let hops_n = n.max(2);
+            (
+                format!("{}{}.p{hops_n}.{short}", RESERVED_OBJECT_PREFIX, exit.id),
+                (2..=hops_n)
+                    .map(|idx| format!("{}{}.r{idx}.{short}", RESERVED_OBJECT_PREFIX, exit.id))
+                    .collect(),
+            )
+        }
     };
     let entry_domain = hops
         .first()
@@ -222,7 +237,7 @@ pub(crate) fn build_compiled_path(exit: &ChainExitConfig, origin: PathOrigin, ho
         path_id,
         exit_id: exit.id.clone(),
         obj_name,
-        helper_r2_obj_name,
+        helper_obj_names,
         origin,
         hops,
         entry_domain,

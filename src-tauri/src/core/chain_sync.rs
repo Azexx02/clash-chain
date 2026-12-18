@@ -258,7 +258,8 @@ impl ChainRuntimeService {
         boards: Vec<WorkbenchBoard>,
         mut exits: Vec<ChainExitConfig>,
     ) -> Result<crate::core::chain_runtime::ChainSnapshotView> {
-        let pool = self.asset_pool.read().await.clone();
+        let groups = self.workspace.read().await.custom_groups.clone();
+        let pool = self.asset_pool.read().await.clone().with_custom_groups(&groups);
         let board_map: HashMap<&str, &WorkbenchBoard> = boards.iter().map(|b| (b.id.as_str(), b)).collect();
         for exit in &mut exits {
             if let Some(board) = board_map.get(exit.board_id.as_str()) {

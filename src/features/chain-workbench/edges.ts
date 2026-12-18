@@ -2,6 +2,7 @@ import { MarkerType } from '@xyflow/react'
 
 import type {
   ChainExit,
+  CustomProxyGroup,
   ExitTelemetry,
   ManualEdgePriority,
   RelayPoolConfig,
@@ -17,17 +18,19 @@ import type {
   WorkbenchEdge,
 } from '@/features/chain-workbench/layout'
 import {
-  exitCanvasNodeId,
   LOCAL_DIRECT_NODE_ID,
+  exitCanvasNodeId,
   resolveEndpointNodeId,
+  resolveVisualHandles,
 } from '@/features/chain-workbench/swimlaneItems'
 import { type MessageMap, getT } from '@/locales/messages'
 
 export interface EdgeBuildCallbacks {
-  onDeleteEdge?: (edgeIds: string[]) => void
+  onDeleteEdge?: (edgeIds: string[], ownerExitId?: string) => void
   onTogglePriority?: (
     edgeIds: string[],
     nextPriority: ManualEdgePriority,
+    ownerExitId?: string,
   ) => void
 }
 
@@ -52,6 +55,7 @@ export function buildWorkbenchEdges(
   callbacks: EdgeBuildCallbacks = {},
   workspaceExcluded?: ReadonlySet<string>,
   t: MessageMap = getT(),
+  customGroups: CustomProxyGroup[] = [],
 ): WorkbenchEdge[] {
   const selectedExit =
     boardExits.find((e) => e.id === selectedExitId) ?? boardExits[0] ?? null
@@ -67,6 +71,7 @@ export function buildWorkbenchEdges(
     subscriptions,
     expandedCapsules,
     workspaceExcluded,
+    customGroups,
   )
   const activePairSet = new Set<string>()
   if (activeChain) {
@@ -82,74 +87,95 @@ export function buildWorkbenchEdges(
     target: string
     sourceHandle: string
     targetHandle: string
+    ownerExitId?: string
     edgeIds: string[]
     hasPriority: boolean
     hasCollapsedChild: boolean
   }
   const grouped = new Map<string, VisualGroup>()
 
-  for (const edge of selectedExit.manualRoute.edges) {
-    const source = resolveEndpointNodeId(
-      edge.from,
-      selectedExit,
-      relayPool,
-      subscriptions,
-      expandedCapsules,
-      true,
-      workspaceExcluded,
-    )
-    const target = resolveEndpointNodeId(
-      edge.to,
-      selectedExit,
-      relayPool,
-      subscriptions,
-      expandedCapsules,
-      true,
-      workspaceExcluded,
-    )
-    if (!source || !target || source === target) continue
-    const sourceHandle = edge.sourceHandle ?? 'right'
-    const targetHandle = edge.targetHandle ?? 'left'
-    const viaCollapsed =
-      isCollapsedPackageEndpoint(
+  for (const exit of boardExits) {
+    for (const edge of exit.manualRoute.edges) {
+      const source = resolveEndpointNodeId(
         edge.from,
+        exit,
         relayPool,
-        selectedExit,
         subscriptions,
         expandedCapsules,
+        true,
         workspaceExcluded,
-      ) ||
-      isCollapsedPackageEndpoint(
-        edge.to,
-        relayPool,
-        selectedExit,
-        subscriptions,
-        expandedCapsules,
-        workspaceExcluded,
+        customGroups,
       )
-    const isPrio = edge.priority === 'priority'
-    const groupKey = `${source}|${sourceHandle}|${target}|${targetHandle}`
-    const existing = grouped.get(groupKey)
-    if (existing) {
-      existing.edgeIds.push(edge.id)
-      existing.hasPriority = existing.hasPriority || isPrio
-      existing.hasCollapsedChild = existing.hasCollapsedChild || viaCollapsed
-    } else {
-      grouped.set(groupKey, {
+      const target = resolveEndpointNodeId(
+        edge.to,
+        exit,
+        relayPool,
+        subscriptions,
+        expandedCapsules,
+        true,
+        workspaceExcluded,
+        customGroups,
+      )
+      if (!source || !target || source === target) continue
+      const { sourceHandle, targetHandle } = resolveVisualHandles(
         source,
         target,
-        sourceHandle,
-        targetHandle,
-        edgeIds: [edge.id],
-        hasPriority: isPrio,
-        hasCollapsedChild: viaCollapsed,
-      })
+        edge.sourceHandle,
+        edge.targetHandle,
+        relayPool,
+      )
+      const viaCollapsed =
+        isCollapsedPackageEndpoint(
+          edge.from,
+          relayPool,
+          exit,
+          subscriptions,
+          expandedCapsules,
+          workspaceExcluded,
+          customGroups,
+        ) ||
+        isCollapsedPackageEndpoint(
+          edge.to,
+          relayPool,
+          exit,
+          subscriptions,
+          expandedCapsules,
+          workspaceExcluded,
+          customGroups,
+        )
+      const isPrio = edge.priority === 'priority'
+      const isToExit = edge.to.kind === 'exit'
+      const ownerExitId = isToExit ? exit.id : undefined
+      const groupKey = isToExit
+        ? `exit:${exit.id}|${source}|${sourceHandle}|${target}|${targetHandle}`
+        : `shared|${source}|${sourceHandle}|${target}|${targetHandle}`
+      const existing = grouped.get(groupKey)
+      if (existing) {
+        if (!existing.edgeIds.includes(edge.id)) {
+          existing.edgeIds.push(edge.id)
+        }
+        existing.hasPriority = existing.hasPriority || isPrio
+        existing.hasCollapsedChild = existing.hasCollapsedChild || viaCollapsed
+      } else {
+        grouped.set(groupKey, {
+          source,
+          target,
+          sourceHandle,
+          targetHandle,
+          ownerExitId,
+          edgeIds: [edge.id],
+          hasPriority: isPrio,
+          hasCollapsedChild: viaCollapsed,
+        })
+      }
     }
   }
 
   for (const [groupKey, group] of grouped) {
     const pairKey = `${group.source}->${group.target}`
-    manualPairSet.add(pairKey)
+    if (!group.ownerExitId || group.ownerExitId === selectedExit.id) {
+      manualPairSet.add(pairKey)
+    }
     const count = group.edgeIds.length
     const priority: ManualEdgePriority = group.hasPriority
       ? 'priority'
@@ -186,6 +212,7 @@ export function buildWorkbenchEdges(
         priority,
         isActiveRoute: activePairSet.has(pairKey),
         edgeIds: group.edgeIds,
+        ownerExitId: group.ownerExitId,
         label,
         deletable: true,
         onDelete: callbacks.onDeleteEdge,
@@ -215,6 +242,7 @@ export function buildWorkbenchEdges(
         subscriptions,
         expandedCapsules,
         workspaceExcluded,
+        customGroups,
       )
       const baseLabel =
         segCategory === 'priority'

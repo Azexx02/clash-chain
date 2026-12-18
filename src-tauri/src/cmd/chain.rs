@@ -317,7 +317,11 @@ fn classify_matched_layer(
     if let Some(layer) = rule_index.and_then(|idx| idx.classify(&conn.rule, &conn.rule_payload)) {
         return layer.to_owned();
     }
-    if (conn.chains.iter().any(|c| c == "DIRECT") && conn.rule_payload.contains("/8"))
+    if (conn.chains.iter().any(|c| c == "DIRECT")
+        && (conn.rule_payload.contains("/8")
+            || conn.rule_payload.contains("::1/")
+            || conn.rule_payload.contains("fc00::")
+            || conn.rule_payload.contains("fe80::")))
         || conn.rule_payload.contains("192.168.")
     {
         return "system_bypass".to_owned();
@@ -330,7 +334,14 @@ fn classify_matched_layer(
         .filter(|c| c.enabled)
         .any(|c| match &c.match_rule {
             ClaimMatch::Process(p) => p.eq_ignore_ascii_case(resolved_process),
-            ClaimMatch::Domain(d) => conn.rule_payload.contains(d.as_str()) || conn.metadata.host.contains(d.as_str()),
+            ClaimMatch::Domain(d) => {
+                let norm = d
+                    .trim()
+                    .trim_start_matches("*.")
+                    .trim_start_matches("+.")
+                    .trim_start_matches('.');
+                !norm.is_empty() && (conn.rule_payload.contains(norm) || conn.metadata.host.contains(norm))
+            }
             ClaimMatch::Ip(ip) => conn.rule_payload.contains(ip.as_str()),
             ClaimMatch::ServicePack(_) => false,
         });

@@ -23,6 +23,12 @@ export type WorkbenchDragPayload =
   | { kind: 'node'; node: NodeRef }
   | { kind: 'group'; sourceId: string; groupName: string }
   | { kind: 'subscription'; sourceId: string; label: string }
+  | {
+      kind: 'customGroup'
+      groupId: string
+      label: string
+      hasPhysicalMembers: boolean
+    }
 
 interface SwimlaneColumnBound {
   key: DropZone
@@ -104,7 +110,8 @@ function parseDragPayload(raw: string): WorkbenchDragPayload | null {
     if (
       candidate.kind === 'node' ||
       candidate.kind === 'group' ||
-      candidate.kind === 'subscription'
+      candidate.kind === 'subscription' ||
+      candidate.kind === 'customGroup'
     ) {
       return candidate
     }
@@ -132,6 +139,14 @@ function payloadToRelayItem(
       return {
         kind: 'subscription',
         source_id: payload.sourceId,
+        label: payload.label,
+        exclude: [],
+        instance_id: null,
+      }
+    case 'customGroup':
+      return {
+        kind: 'customGroup',
+        group_id: payload.groupId,
         label: payload.label,
         exclude: [],
         instance_id: null,
@@ -176,6 +191,12 @@ export function evaluateCanvasDrop(
       }
     }
     return { kind: 'createExit', node: payload.node }
+  }
+  if (payload.kind === 'customGroup' && !payload.hasPhysicalMembers) {
+    return {
+      kind: 'notice',
+      message: t.dropCustomGroupEmptyNotice,
+    }
   }
   const item = payloadToRelayItem(payload)
   if (!item) return { kind: 'ignore' }

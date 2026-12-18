@@ -13,6 +13,13 @@ pub struct RuleSetRuntimeStatus {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn set_workbench_inspected_exit(exit_id: Option<String>) -> CmdResult<()> {
+    ChainRuntimeService::global().set_inspected_exit(exit_id).await;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn preview_subscription_extracted_rules(
     source_id: String,
     limit: Option<u32>,

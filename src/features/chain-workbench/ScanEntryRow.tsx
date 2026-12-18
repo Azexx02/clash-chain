@@ -10,7 +10,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { type MessageMap, useT } from '@/locales/messages'
 
-function originLabel(origin: PathOrigin, t: MessageMap): string {
+function originLabel(
+  origin: PathOrigin,
+  hopsLen: number,
+  t: MessageMap,
+): string {
   switch (origin) {
     case 'manual_primary':
       return t.scanOriginManualPrimary
@@ -19,7 +23,9 @@ function originLabel(origin: PathOrigin, t: MessageMap): string {
     case 'auto1_hop':
       return t.scanOriginAuto1Hop
     case 'auto2_hop':
-      return t.scanOriginAuto2Hop
+      return hopsLen >= 3
+        ? `${t.scanOriginAutoMultiPrefix}${hopsLen}${t.scanOriginAutoMultiSuffix}`
+        : t.scanOriginAuto2Hop
     case 'direct':
       return t.scanOriginDirect
   }
@@ -78,7 +84,9 @@ export function ScanEntryRow({
           <span className="truncate font-medium text-foreground">
             {hopsLabel}
           </span>
-          <Badge variant="outline">{originLabel(entry.origin, t)}</Badge>
+          <Badge variant="outline">
+            {originLabel(entry.origin, entry.hops.length, t)}
+          </Badge>
           {entry.bridgeBypass && (
             <Badge variant="success">{t.scanBridgeBypass}</Badge>
           )}

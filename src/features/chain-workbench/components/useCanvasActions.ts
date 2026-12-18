@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 
 import type {
   ChainExit,
+  CustomProxyGroup,
   ManualEdgePriority,
   ManualGraphEdge,
   RelayPoolConfig,
@@ -10,26 +11,20 @@ import type {
   WorkbenchBoard,
 } from '@/api/chain'
 import {
+  buildTargetExitConnection,
   useCanvasHotkeysBind,
   useModifierKeyRef,
-  useWorkbenchContextEvents,
 } from '@/features/chain-workbench/components/useCanvasBindings'
-import {
-  isValidDagConnection,
-  resolveCanvasNode,
-} from '@/features/chain-workbench/dagMutations'
+import { isValidDagConnection } from '@/features/chain-workbench/dagMutations'
 import type { WorkbenchEdge } from '@/features/chain-workbench/layout'
 import {
-  addRelaySourceToPool,
   connectGraphEdge,
-  removeGraphEdges,
   removeMemberFromBoardPackage,
   removeRelaySourceFromPoolAndExits,
-  setGraphEdgesPriority,
   splitSharedAndExitEdges,
   syncBoardSharedEdgesToExits,
-  syncPoolToBoardExits,
 } from '@/features/chain-workbench/mutations'
+import { applyBoardEdgeUpdate } from '@/features/chain-workbench/packageMutations'
 import { exitCanvasNodeId } from '@/features/chain-workbench/swimlaneItems'
 
 const MAX_UNDO_STEPS = 20
@@ -46,10 +41,10 @@ interface UseCanvasActionsParams {
   allExits: ChainExit[]
   boardExits: ChainExit[]
   subscriptions: SubscriptionSummary[]
+  customGroups: CustomProxyGroup[]
   selectedExit: ChainExit | null
   selectedExitId: string | null
   onSelectExit: (exitId: string | null) => void
-  onCreateBoard: () => void
   onSaveBoards: (
     boards: WorkbenchBoard[],
     exits: ChainExit[],
@@ -62,10 +57,10 @@ export function useCanvasActions({
   allExits,
   boardExits,
   subscriptions,
+  customGroups,
   selectedExit,
   selectedExitId,
   onSelectExit,
-  onCreateBoard,
   onSaveBoards,
 }: UseCanvasActionsParams) {
   const modifierHeldRef = useModifierKeyRef()
@@ -118,18 +113,13 @@ export function useCanvasActions({
   )
 
   const commitBoardExitWithSharedSync = useCallback(
-    (
-      updatedExit: ChainExit,
-      nextPool: RelayPoolConfig,
-      overrideExits?: ChainExit[],
-    ) => {
-      const baseExits = overrideExits ?? boardExits
+    (updatedExit: ChainExit, nextPool: RelayPoolConfig) => {
       const nextShared = splitSharedAndExitEdges(
         updatedExit.manualRoute.edges,
       ).sharedEdges
       const syncedExits = syncBoardSharedEdgesToExits(
         nextShared,
-        baseExits.map((e) =>
+        boardExits.map((e) =>
           e.id === updatedExit.id ? updatedExit : { ...e, relayPool: nextPool },
         ),
       )
@@ -191,41 +181,71 @@ export function useCanvasActions({
   )
 
   const handleDeleteEdge = useCallback(
-    (edgeIds: string[]) => {
-      if (!selectedExit || edgeIds.length === 0) return
-      const nextExit = removeGraphEdges(selectedExit, edgeIds)
-      commitBoardExitWithSharedSync(nextExit, activeBoard.relayPool)
+    (edgeIds: string[], ownerExitId?: string) => {
+      const updated = applyBoardEdgeUpdate({
+        boards,
+        activeBoard,
+        allExits,
+        boardExits,
+        edgeIds,
+        ownerExitId,
+        mode: 'delete',
+      })
+      if (!updated) return
+      commitSnapshot(updated.nextBoards, updated.nextExits)
       setSelectedEdgeId(null)
     },
-    [activeBoard.relayPool, commitBoardExitWithSharedSync, selectedExit],
+    [activeBoard, allExits, boardExits, boards, commitSnapshot],
   )
 
   const handleTogglePriority = useCallback(
-    (edgeIds: string[], nextPriority: ManualEdgePriority) => {
-      if (!selectedExit || edgeIds.length === 0) return
-      const nextExit = setGraphEdgesPriority(
-        selectedExit,
+    (
+      edgeIds: string[],
+      nextPriority: ManualEdgePriority,
+      ownerExitId?: string,
+    ) => {
+      const updated = applyBoardEdgeUpdate({
+        boards,
+        activeBoard,
+        allExits,
+        boardExits,
         edgeIds,
-        nextPriority,
-      )
-      commitBoardExitWithSharedSync(nextExit, activeBoard.relayPool)
+        ownerExitId,
+        mode: { priority: nextPriority },
+      })
+      if (!updated) return
+      commitSnapshot(updated.nextBoards, updated.nextExits)
     },
-    [activeBoard.relayPool, commitBoardExitWithSharedSync, selectedExit],
+    [activeBoard, allExits, boardExits, boards, commitSnapshot],
   )
 
   const checkConnection = useCallback(
     (conn: Connection | WorkbenchEdge) =>
       selectedExit
-        ? isValidDagConnection(conn, selectedExit, boardExits, subscriptions)
+        ? isValidDagConnection(
+            conn,
+            selectedExit,
+            boardExits,
+            subscriptions,
+            undefined,
+            customGroups,
+          )
         : false,
-    [boardExits, selectedExit, subscriptions],
+    [boardExits, customGroups, selectedExit, subscriptions],
   )
 
   const handleConnect = useCallback(
     (conn: Connection) => {
       if (!selectedExit || !conn.source || !conn.target) return
       if (
-        !isValidDagConnection(conn, selectedExit, boardExits, subscriptions)
+        !isValidDagConnection(
+          conn,
+          selectedExit,
+          boardExits,
+          subscriptions,
+          undefined,
+          customGroups,
+        )
       ) {
         return
       }
@@ -235,34 +255,20 @@ export function useCanvasActions({
       const targetExit = boardExits.find(
         (e) => exitCanvasNodeId(e.id) === conn.target,
       )
-      if (targetExit && targetExit.id !== selectedExit.id) {
-        const src = resolveCanvasNode(
-          activeBoard.relayPool,
-          conn.source,
-          boardExits,
-          subscriptions,
-          targetExit.exitNode,
-        )
-        const nextPool = src?.relayItem
-          ? addRelaySourceToPool(
-              activeBoard.relayPool,
-              src.tier ?? 1,
-              src.relayItem,
-            )
-          : activeBoard.relayPool
-        const syncedExits = syncPoolToBoardExits(nextPool, boardExits)
-        const updatedTarget = syncedExits.find((e) => e.id === targetExit.id)
-        if (!updatedTarget) return
-        const wired = connectGraphEdge(
-          updatedTarget,
+      if (targetExit) {
+        const result = buildTargetExitConnection({
           conn,
-          syncedExits,
+          boards,
+          activeBoard,
+          allExits,
+          boardExits,
+          selectedExit,
+          targetExit,
           subscriptions,
+          customGroups,
           priority,
-          src?.endpoint,
-        )
-        commitBoardExitWithSharedSync(wired, nextPool, syncedExits)
-        onSelectExit(targetExit.id)
+        })
+        if (result) commitSnapshot(result.nextBoards, result.nextExits)
         return
       }
       const wired = connectGraphEdge(
@@ -271,30 +277,25 @@ export function useCanvasActions({
         boardExits,
         subscriptions,
         priority,
+        undefined,
+        undefined,
+        customGroups,
       )
       commitBoardExitWithSharedSync(wired, activeBoard.relayPool)
     },
     [
-      activeBoard.relayPool,
+      activeBoard,
+      allExits,
       boardExits,
+      boards,
       commitBoardExitWithSharedSync,
+      commitSnapshot,
+      customGroups,
       modifierHeldRef,
-      onSelectExit,
       selectedExit,
       subscriptions,
     ],
   )
-
-  useWorkbenchContextEvents({
-    selectedExit,
-    onUndo: handleUndo,
-    onCollapseAll: handleCollapseAll,
-    onCreateBoard,
-    onToggleExpand: handleToggleExpand,
-    onRemoveRelay: handleRemoveRelay,
-    onDeleteEdge: handleDeleteEdge,
-    onTogglePriority: handleTogglePriority,
-  })
 
   const bindEdgeHotkeys = useCanvasHotkeysBind(
     undoStack.length,
@@ -310,6 +311,7 @@ export function useCanvasActions({
     setSelectedEdgeId,
     mutateActivePool,
     handleUndo,
+    handleCollapseAll,
     handleToggleExpand,
     handleRemoveRelay,
     handleRemoveMember,

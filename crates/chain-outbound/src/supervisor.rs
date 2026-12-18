@@ -35,6 +35,7 @@ pub(crate) struct ExitGuardState {
     pub ranker: ExitRankerState,
     pub prev_passive: Option<(String, u64, u64)>,
     pub last_active_rtt_ts: Option<u64>,
+    pub last_standby_check_ts: Option<u64>,
 }
 
 impl ExitGuardState {
@@ -66,6 +67,7 @@ impl ExitGuardState {
             ranker: ExitRankerState::default(),
             prev_passive: None,
             last_active_rtt_ts: None,
+            last_standby_check_ts: None,
         }
     }
 
@@ -121,6 +123,7 @@ impl GuardSupervisor {
         tokio::spawn(async move {
             let mut last_rank = tokio::time::Instant::now();
             let mut last_reopt = tokio::time::Instant::now();
+            let mut last_standby_sweep = tokio::time::Instant::now();
             let mut next_sleep = Duration::from_secs(2).min(liveness_interval);
             loop {
                 tokio::select! {
@@ -161,6 +164,21 @@ impl GuardSupervisor {
                                 )
                                 .await;
                             }
+                        }
+
+                        if last_standby_sweep.elapsed() >= Duration::from_secs(60) {
+                            last_standby_sweep = tokio::time::Instant::now();
+                            let standby_ids = coordinator_engine.standby_exit_ids().await;
+                            stream::iter(standby_ids)
+                                .map(|exit_id| {
+                                    let eng = Arc::clone(&coordinator_engine);
+                                    async move {
+                                        let _ = eng.tick_standby_exit(&exit_id).await;
+                                    }
+                                })
+                                .buffer_unordered(2)
+                                .collect::<Vec<()>>()
+                                .await;
                         }
 
                         next_sleep = if any_pending_failure {

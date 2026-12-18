@@ -77,9 +77,7 @@ interface QuickAddRuleDialogProps {
   onAddRule: (ruleLine: string) => void | Promise<void>
 }
 
-export function QuickAddRuleDialog({
-  open,
-  onOpenChange,
+function QuickAddRuleForm({
   chainExits,
   customGroups,
   subscriptions,
@@ -87,7 +85,10 @@ export function QuickAddRuleDialog({
   regularNodes,
   saving = false,
   onAddRule,
-}: QuickAddRuleDialogProps) {
+  onClose,
+}: Omit<QuickAddRuleDialogProps, 'open' | 'onOpenChange'> & {
+  onClose: () => void
+}) {
   const t = useT()
   const [ruleKind, setRuleKind] = useState<QuickRuleKind>('DOMAIN-SUFFIX')
   const [ruleValue, setRuleValue] = useState('')
@@ -115,151 +116,155 @@ export function QuickAddRuleDialog({
 
   const previewLine = formatBuiltRule(ruleKind, ruleValue, effectiveAction)
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      setRuleValue('')
-    }
-    onOpenChange(nextOpen)
-  }
-
   const handleSubmit = async () => {
     if (!previewLine || saving) {
       return
     }
     await onAddRule(previewLine)
-    setRuleValue('')
-    onOpenChange(false)
+    onClose()
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle className="text-sm">{t.quickAddRuleTitle}</DialogTitle>
-          <DialogDescription>{t.quickAddRuleDesc}</DialogDescription>
-        </DialogHeader>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle className="text-sm">{t.quickAddRuleTitle}</DialogTitle>
+        <DialogDescription>{t.quickAddRuleDesc}</DialogDescription>
+      </DialogHeader>
 
-        <div className="flex flex-col gap-3 text-xs">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <span className="font-medium text-foreground">
-                {t.claimMatchKindLabel}
-              </span>
-              <Select
-                value={ruleKind}
-                onValueChange={(v) => {
-                  setRuleKind(v as QuickRuleKind)
-                  setRuleValue('')
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="DOMAIN-SUFFIX">
-                    {t.builtinRuleKindDomainSuffix}
-                  </SelectItem>
-                  <SelectItem value="DOMAIN">
-                    {t.builtinRuleKindDomain}
-                  </SelectItem>
-                  <SelectItem value="DOMAIN-KEYWORD">
-                    {t.builtinRuleKindKeyword}
-                  </SelectItem>
-                  <SelectItem value="IP-CIDR">{t.builtinRuleKindIp}</SelectItem>
-                  <SelectItem value="PROCESS-NAME">
-                    {t.builtinRuleKindProcess}
-                  </SelectItem>
-                  <SelectItem value="GEOSITE">
-                    {t.builtinRuleKindGeosite}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <span className="font-medium text-foreground">
-                {ruleKind === 'PROCESS-NAME'
-                  ? t.claimSelectProcessLabel
-                  : t.claimMatchValueLabel}
-              </span>
-              {ruleKind === 'PROCESS-NAME' ? (
-                <ProcessPicker
-                  value={ruleValue}
-                  onChange={setRuleValue}
-                  onSubmitEnter={() => {
-                    void handleSubmit()
-                  }}
-                  align="right"
-                />
-              ) : (
-                <Input
-                  value={ruleValue}
-                  onChange={(e) => setRuleValue(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      void handleSubmit()
-                    }
-                  }}
-                  placeholder={PLACEHOLDERS[ruleKind]}
-                />
-              )}
-            </div>
-          </div>
-
+      <div className="flex flex-col gap-3 text-xs">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1">
             <span className="font-medium text-foreground">
-              {t.quickRuleActionLabel}
+              {t.claimMatchKindLabel}
             </span>
-            <Select value={effectiveAction} onValueChange={setRuleAction}>
+            <Select
+              value={ruleKind}
+              onValueChange={(v) => {
+                setRuleKind(v as QuickRuleKind)
+                setRuleValue('')
+              }}
+            >
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {actionOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
+                <SelectItem value="DOMAIN-SUFFIX">
+                  {t.builtinRuleKindDomainSuffix}
+                </SelectItem>
+                <SelectItem value="DOMAIN">
+                  {t.builtinRuleKindDomain}
+                </SelectItem>
+                <SelectItem value="DOMAIN-KEYWORD">
+                  {t.builtinRuleKindKeyword}
+                </SelectItem>
+                <SelectItem value="IP-CIDR">{t.builtinRuleKindIp}</SelectItem>
+                <SelectItem value="PROCESS-NAME">
+                  {t.builtinRuleKindProcess}
+                </SelectItem>
+                <SelectItem value="GEOSITE">
+                  {t.builtinRuleKindGeosite}
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          {previewLine && (
-            <div className="flex flex-col gap-1">
-              <span className="font-medium text-foreground">
-                {t.quickRulePreviewLabel}
-              </span>
-              <div className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5 font-mono text-xs break-all text-muted-foreground">
-                {previewLine}
-              </div>
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={saving}
-              onClick={() => onOpenChange(false)}
-            >
-              {t.cancelBtn}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={!previewLine || saving}
-              onClick={() => {
-                void handleSubmit()
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{saving ? t.savingBtn : t.builtinRuleAddBtn}</span>
-            </Button>
+          <div className="flex flex-col gap-1">
+            <span className="font-medium text-foreground">
+              {ruleKind === 'PROCESS-NAME'
+                ? t.claimSelectProcessLabel
+                : t.claimMatchValueLabel}
+            </span>
+            {ruleKind === 'PROCESS-NAME' ? (
+              <ProcessPicker
+                value={ruleValue}
+                onChange={setRuleValue}
+                onSubmitEnter={() => {
+                  void handleSubmit()
+                }}
+                align="right"
+              />
+            ) : (
+              <Input
+                value={ruleValue}
+                onChange={(e) => setRuleValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void handleSubmit()
+                  }
+                }}
+                placeholder={PLACEHOLDERS[ruleKind]}
+              />
+            )}
           </div>
         </div>
-      </DialogContent>
+
+        <div className="flex flex-col gap-1">
+          <span className="font-medium text-foreground">
+            {t.quickRuleActionLabel}
+          </span>
+          <Select value={effectiveAction} onValueChange={setRuleAction}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {actionOptions.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {previewLine && (
+          <div className="flex flex-col gap-1">
+            <span className="font-medium text-foreground">
+              {t.quickRulePreviewLabel}
+            </span>
+            <div className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5 font-mono text-xs break-all text-muted-foreground">
+              {previewLine}
+            </div>
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={saving}
+            onClick={onClose}
+          >
+            {t.cancelBtn}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!previewLine || saving}
+            onClick={() => {
+              void handleSubmit()
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{saving ? t.savingBtn : t.builtinRuleAddBtn}</span>
+          </Button>
+        </div>
+      </div>
+    </DialogContent>
+  )
+}
+
+export function QuickAddRuleDialog({
+  open,
+  onOpenChange,
+  ...rest
+}: QuickAddRuleDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open ? (
+        <QuickAddRuleForm {...rest} onClose={() => onOpenChange(false)} />
+      ) : null}
     </Dialog>
   )
 }

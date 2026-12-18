@@ -59,10 +59,56 @@ pub(crate) fn expand_sources_filtered<'a>(
                 &mut seen_keys,
                 &mut raw_nodes,
             ),
+            RelaySourceItem::CustomGroup { group_id, exclude, .. } => expand_node_refs(
+                pool.custom_group_members(group_id),
+                exclude,
+                global_exclude,
+                workspace_excluded,
+                exit_node,
+                pool,
+                &mut seen_keys,
+                &mut raw_nodes,
+            ),
+            RelaySourceItem::CustomPackage { nodes, exclude, .. } => expand_node_refs(
+                nodes,
+                exclude,
+                global_exclude,
+                workspace_excluded,
+                exit_node,
+                pool,
+                &mut seen_keys,
+                &mut raw_nodes,
+            ),
         }
     }
 
     cap_by_entry_domain(raw_nodes, max_per_entry)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn expand_node_refs<'a>(
+    refs: &[NodeRef],
+    exclude: &[String],
+    global_exclude: &[String],
+    workspace_excluded: &HashSet<&str>,
+    exit_node: &NodeRef,
+    pool: &'a AssetPool,
+    seen_keys: &mut HashSet<(&'a str, &'a str)>,
+    out: &mut Vec<&'a PhysicalNode>,
+) {
+    for member in refs {
+        if let Some(physical) = pool.find_node(member) {
+            push_physical_candidate(
+                physical,
+                exclude,
+                global_exclude,
+                workspace_excluded,
+                exit_node,
+                seen_keys,
+                out,
+            );
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -151,46 +197,7 @@ pub(crate) fn is_excluded(physical: &PhysicalNode, patterns: &[String]) -> bool 
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn nodes_conflict_for_chain(
-    source_a: &str,
-    fp_a: &str,
-    name_a: &str,
-    domain_a: &str,
-    source_b: &str,
-    fp_b: &str,
-    name_b: &str,
-    domain_b: &str,
-) -> bool {
-    fp_a == fp_b || (source_a == source_b && name_a == name_b) || (!domain_a.is_empty() && domain_a == domain_b)
-}
-
-pub(crate) fn hop_conflicts_with_node(
-    hop: &NodeRef,
-    node: &PhysicalNode,
-    exit: &ChainExitConfig,
-    pool: &AssetPool,
-) -> bool {
-    nodes_conflict_for_chain(
-        &hop.source_id,
-        &hop.fingerprint,
-        &hop.display_name,
-        &hop.entry_domain,
-        &node.source_id,
-        &node.fingerprint,
-        &node.raw_name,
-        &node.entry_domain,
-    ) || same_single_package_only(
-        &hop.source_id,
-        &hop.fingerprint,
-        &node.source_id,
-        &node.fingerprint,
-        exit,
-        pool,
-    )
-}
-
-pub(crate) use crate::pool_slots::same_single_package_only;
+pub(crate) use crate::pool_slots::{hop_conflicts_with_node, nodes_conflict_for_chain, same_single_package_only};
 
 fn resolve_source_items_matching<'a>(
     rp: &RelayPoolConfig,
@@ -264,6 +271,48 @@ pub(crate) fn resolve_endpoint_nodes<'a>(
             RelaySourceItem::Group {
                 source_id: source_id.clone(),
                 group_name: group_name.clone(),
+                exclude: Vec::new(),
+                instance_id: instance_id.clone(),
+            },
+            workspace_excluded,
+            exit,
+            pool,
+        ),
+        GraphEndpoint::CustomGroup { group_id, instance_id } => resolve_source_items_matching(
+            rp,
+            |s| {
+                matches!(
+                    s,
+                    RelaySourceItem::CustomGroup { group_id: gid, instance_id: iid, .. }
+                        if gid == group_id && iid == instance_id
+                )
+            },
+            RelaySourceItem::CustomGroup {
+                group_id: group_id.clone(),
+                label: String::new(),
+                exclude: Vec::new(),
+                instance_id: instance_id.clone(),
+            },
+            workspace_excluded,
+            exit,
+            pool,
+        ),
+        GraphEndpoint::CustomPackage {
+            package_id,
+            instance_id,
+        } => resolve_source_items_matching(
+            rp,
+            |s| {
+                matches!(
+                    s,
+                    RelaySourceItem::CustomPackage { package_id: pid, instance_id: iid, .. }
+                        if pid == package_id && iid == instance_id
+                )
+            },
+            RelaySourceItem::CustomPackage {
+                package_id: package_id.clone(),
+                label: String::new(),
+                nodes: Vec::new(),
                 exclude: Vec::new(),
                 instance_id: instance_id.clone(),
             },

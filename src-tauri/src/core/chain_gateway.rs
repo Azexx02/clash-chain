@@ -189,6 +189,27 @@ pub(crate) async fn persist_clash_mode_setting(mode_str: &str) {
     }
 }
 
+pub(crate) async fn close_connections_if_auto_close() {
+    if matches!(
+        *crate::core::CoreManager::global().get_running_mode(),
+        crate::core::manager::RunningMode::NotRunning
+    ) {
+        return;
+    }
+    let auto_close = crate::config::Config::verge()
+        .await
+        .data_arc()
+        .auto_close_connection
+        .unwrap_or(true);
+    if auto_close && let Err(err) = Handle::mihomo().close_all_connections().await {
+        clash_verge_logging::logging!(
+            debug,
+            clash_verge_logging::Type::Core,
+            "Failed to close stale connections after routing change: {err}"
+        );
+    }
+}
+
 pub(crate) fn workspace_path() -> Result<PathBuf> {
     Ok(dirs::app_home_dir()?.join(CHAIN_CONFIG_FILE))
 }

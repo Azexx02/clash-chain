@@ -63,6 +63,8 @@ pub fn compile_workspace_with_hints(
     hints: &CompilePathHints,
 ) -> Result<CompilationOutput, ChainError> {
     validate_workspace_exits(workspace, pool)?;
+    let pool_with_groups = pool.clone().with_custom_groups(&workspace.custom_groups);
+    let pool = &pool_with_groups;
     let mut alerts = Vec::new();
 
     let active_exit_ids = collect_active_exit_ids(workspace);
@@ -119,6 +121,7 @@ pub fn compile_workspace_with_hints(
 }
 
 fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) -> Result<(), ChainError> {
+    let pool_with_groups = pool.clone().with_custom_groups(&workspace.custom_groups);
     let mut seen_exit_ids = HashSet::new();
     for exit in &workspace.chain_exits {
         if !seen_exit_ids.insert(exit.id.as_str()) {
@@ -126,7 +129,7 @@ fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) 
                 exit_id: exit.id.clone(),
             });
         }
-        validate_exit_dag_with_pool(exit, pool)?;
+        validate_exit_dag_with_pool(exit, &pool_with_groups)?;
     }
     Ok(())
 }
@@ -217,6 +220,16 @@ fn compile_single_exit(
             crate::model::RelaySourceItem::Subscription { source_id, .. }
             | crate::model::RelaySourceItem::Group { source_id, .. } => {
                 sub_ids.insert(source_id.clone());
+            }
+            crate::model::RelaySourceItem::CustomGroup { group_id, .. } => {
+                for m in pool.custom_group_members(group_id) {
+                    sub_ids.insert(m.source_id.clone());
+                }
+            }
+            crate::model::RelaySourceItem::CustomPackage { nodes, .. } => {
+                for m in nodes {
+                    sub_ids.insert(m.source_id.clone());
+                }
             }
         }
     }

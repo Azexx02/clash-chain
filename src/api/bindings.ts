@@ -225,6 +225,8 @@ export const commands = {
     __TAURI_INVOKE<ManualScanReport_Serialize>('scan_chain_exit', { exitId }),
   cancelChainScan: (exitId: string) =>
     __TAURI_INVOKE<null>('cancel_chain_scan', { exitId }),
+  setWorkbenchInspectedExit: (exitId: string | null) =>
+    __TAURI_INVOKE<null>('set_workbench_inspected_exit', { exitId }),
   applyChainExitPath: (exitId: string, pathObj: string) =>
     __TAURI_INVOKE<ChainSnapshotView_Serialize>('apply_chain_exit_path', {
       exitId,
@@ -768,6 +770,8 @@ export type GraphEndpoint_Deserialize =
       group_name: string
       instance_id?: string | null
     }
+  | { kind: 'customGroup'; group_id: string; instance_id?: string | null }
+  | { kind: 'customPackage'; package_id: string; instance_id?: string | null }
   | { kind: 'exit' }
 
 export type GraphEndpoint_Serialize =
@@ -780,6 +784,8 @@ export type GraphEndpoint_Serialize =
       group_name: string
       instance_id: string | null
     }
+  | { kind: 'customGroup'; group_id: string; instance_id: string | null }
+  | { kind: 'customPackage'; package_id: string; instance_id: string | null }
   | { kind: 'exit' }
 
 export type GroupCapsuleSummary = {
@@ -1715,6 +1721,7 @@ export type RelayPoolConfig_Deserialize = {
   exclude?: string[]
   maxPerEntry?: number
   maxHops?: number
+  autoMaxHops?: number
 }
 
 export type RelayPoolConfig_Serialize = {
@@ -1724,6 +1731,7 @@ export type RelayPoolConfig_Serialize = {
   exclude: string[]
   maxPerEntry: number
   maxHops: number
+  autoMaxHops: number
 }
 
 export type RelaySourceItem =
@@ -1746,6 +1754,21 @@ export type RelaySourceItem_Deserialize =
       exclude?: string[]
       instance_id?: string | null
     }
+  | {
+      kind: 'customGroup'
+      group_id: string
+      label: string
+      exclude?: string[]
+      instance_id?: string | null
+    }
+  | {
+      kind: 'customPackage'
+      package_id: string
+      label: string
+      nodes?: NodeRef[]
+      exclude?: string[]
+      instance_id?: string | null
+    }
 
 export type RelaySourceItem_Serialize =
   | { kind: 'node'; node: NodeRef }
@@ -1760,6 +1783,21 @@ export type RelaySourceItem_Serialize =
       kind: 'group'
       source_id: string
       group_name: string
+      exclude: string[]
+      instance_id: string | null
+    }
+  | {
+      kind: 'customGroup'
+      group_id: string
+      label: string
+      exclude: string[]
+      instance_id: string | null
+    }
+  | {
+      kind: 'customPackage'
+      package_id: string
+      label: string
+      nodes: NodeRef[]
       exclude: string[]
       instance_id: string | null
     }

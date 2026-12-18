@@ -62,9 +62,15 @@ impl CompiledRuleIndex {
 }
 
 fn normalize_rule_kind(kind: &str) -> String {
-    kind.trim()
+    let cleaned: String = kind
+        .trim()
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
-        .collect()
+        .collect();
+    if cleaned == "ipcidr6" {
+        "ipcidr".to_owned()
+    } else {
+        cleaned
+    }
 }

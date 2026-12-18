@@ -107,6 +107,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::get_active_connections_audit,
             cmd::scan_chain_exit,
             cmd::cancel_chain_scan,
+            cmd::set_workbench_inspected_exit,
             cmd::apply_chain_exit_path,
             cmd::import_local_profile_file,
             cmd::get_node_delays,

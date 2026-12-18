@@ -1,7 +1,12 @@
 import { ReactFlowProvider } from '@xyflow/react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { NodeRef, RelaySourceItem, WorkbenchBoard } from '@/api/chain'
+import {
+  type NodeRef,
+  type RelaySourceItem,
+  type WorkbenchBoard,
+  setWorkbenchInspectedExit,
+} from '@/api/chain'
 import { AssetDrawer } from '@/features/chain-workbench/AssetDrawer'
 import { ExitInspector } from '@/features/chain-workbench/ExitInspector'
 import {
@@ -13,6 +18,7 @@ import {
 import { ResizeHandle } from '@/features/chain-workbench/ResizeHandle'
 import { SwimlaneCanvas } from '@/features/chain-workbench/SwimlaneCanvas'
 import { useT } from '@/locales/messages'
+import { useRoutingStore } from '@/stores/routingStore'
 import {
   createDefaultRelayPool,
   useTopologyStore,
@@ -57,6 +63,7 @@ function saveStoredValue(key: string, value: string): void {
 export function ChainWorkbenchFeature() {
   const t = useT()
   const subscriptions = useTopologyStore((s) => s.subscriptions)
+  const customGroups = useTopologyStore((s) => s.customGroups)
   const chainExits = useTopologyStore((s) => s.chainExits)
   const boards = useTopologyStore((s) => s.boards)
   const selectedBoardId = useTopologyStore((s) => s.selectedBoardId)
@@ -68,6 +75,8 @@ export function ChainWorkbenchFeature() {
   const mutation = useTopologyStore((s) => s.mutation)
   const selectBoard = useTopologyStore((s) => s.selectBoard)
   const selectExit = useTopologyStore((s) => s.selectExit)
+  const selectBoardAndExit = useTopologyStore((s) => s.selectBoardAndExit)
+  const routing = useRoutingStore((s) => s.routing)
   const saveBoards = useTopologyStore((s) => s.saveBoards)
   const upsertExit = useTopologyStore((s) => s.upsertExit)
   const deleteExit = useTopologyStore((s) => s.deleteExit)
@@ -115,6 +124,35 @@ export function ChainWorkbenchFeature() {
   )
   const selectedExit =
     boardExits.find((e) => e.id === selectedExitId) ?? boardExits[0] ?? null
+
+  const didInitHomeExitRef = useRef(false)
+  useEffect(() => {
+    if (didInitHomeExitRef.current) return
+    if (boards.length === 0 || chainExits.length === 0 || !routing) return
+    didInitHomeExitRef.current = true
+    const homeOutbound =
+      routing.mode === 'global'
+        ? routing.globalOutbound
+        : routing.defaultOutbound
+    if (homeOutbound.kind !== 'chainExit') return
+    const homeExit = chainExits.find((e) => e.id === homeOutbound.exit_id)
+    if (!homeExit) return
+    const targetBoardId =
+      boards.find((b) => b.id === homeExit.boardId)?.id ?? boards[0]?.id
+    if (targetBoardId) {
+      selectBoardAndExit(targetBoardId, homeExit.id)
+    }
+  }, [boards, chainExits, routing, selectBoardAndExit])
+
+  useEffect(() => {
+    void setWorkbenchInspectedExit(selectedExit?.id ?? null)
+  }, [selectedExit?.id])
+
+  useEffect(() => {
+    return () => {
+      void setWorkbenchInspectedExit(null)
+    }
+  }, [])
 
   const handleAddRelay = useCallback(
     (tier: 1 | 2, item: RelaySourceItem) => {
@@ -238,6 +276,7 @@ export function ChainWorkbenchFeature() {
             allExits={chainExits}
             boardExits={boardExits}
             subscriptions={subscriptions}
+            customGroups={customGroups}
             dropExcludedSet={combinedPoolExcludedSet}
             selectedExit={selectedExit}
             selectedExitId={selectedExit?.id ?? null}

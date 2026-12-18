@@ -47,6 +47,24 @@ pub enum RelaySourceItem {
         #[serde(default)]
         instance_id: Option<String>,
     },
+    CustomGroup {
+        group_id: String,
+        label: String,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default)]
+        instance_id: Option<String>,
+    },
+    CustomPackage {
+        package_id: String,
+        label: String,
+        #[serde(default)]
+        nodes: Vec<NodeRef>,
+        #[serde(default)]
+        exclude: Vec<String>,
+        #[serde(default)]
+        instance_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -77,10 +95,23 @@ pub struct RelayPoolConfig {
     pub max_per_entry: u16,
     #[serde(default = "default_max_hops")]
     pub max_hops: u8,
+    #[serde(default = "default_auto_max_hops")]
+    pub auto_max_hops: u8,
 }
 
 const fn default_max_hops() -> u8 {
     2
+}
+
+const fn default_auto_max_hops() -> u8 {
+    2
+}
+
+impl RelayPoolConfig {
+    #[must_use]
+    pub fn effective_auto_max_hops(&self) -> u8 {
+        self.auto_max_hops.min(self.max_hops).clamp(1, 4)
+    }
 }
 
 impl Default for RelayPoolConfig {
@@ -92,6 +123,7 @@ impl Default for RelayPoolConfig {
             exclude: Vec::new(),
             max_per_entry: 2,
             max_hops: default_max_hops(),
+            auto_max_hops: default_auto_max_hops(),
         }
     }
 }
@@ -131,6 +163,16 @@ pub enum GraphEndpoint {
     Group {
         source_id: String,
         group_name: String,
+        #[serde(default)]
+        instance_id: Option<String>,
+    },
+    CustomGroup {
+        group_id: String,
+        #[serde(default)]
+        instance_id: Option<String>,
+    },
+    CustomPackage {
+        package_id: String,
         #[serde(default)]
         instance_id: Option<String>,
     },

@@ -115,11 +115,11 @@ pub(crate) fn path_cluster_key(path: &CompiledPath) -> PathClusterKey {
             ingress: ingress_group(&h1.entry_domain),
             region: infer_region_bucket(&h1.display_name),
         },
-        [h1, h2, ..] => PathClusterKey::TwoHop {
+        [h1, .., h_last] => PathClusterKey::TwoHop {
             hop1_source: h1.source_id.clone(),
             hop1_ingress: ingress_group(&h1.entry_domain),
             hop1_region: infer_region_bucket(&h1.display_name),
-            hop2_region: infer_region_bucket(&h2.display_name),
+            hop2_region: infer_region_bucket(&h_last.display_name),
         },
     }
 }

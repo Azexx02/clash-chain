@@ -128,9 +128,12 @@ export const RelayCapsuleNode = memo(function RelayCapsuleNode({
       data-expand-key={isNode ? '' : data.expandKey}
       data-tier={String(data.tier)}
       data-source-key={data.sourceKey}
+      data-source-kind={data.sourceKind}
+      data-can-edit-pkg={data.sourceKind === 'customPackage' ? 'true' : ''}
       onDragStart={(e) => e.preventDefault()}
       className={cn(
         'relative w-60 select-none rounded-lg border px-3 py-2.5 shadow-xs transition-colors',
+        data.draggable && 'cursor-grab active:cursor-grabbing',
         isNode
           ? 'border-border bg-card'
           : 'border-primary/40 bg-card hover:border-primary/70',

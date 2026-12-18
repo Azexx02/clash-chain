@@ -17,6 +17,7 @@ pub(crate) struct PreservedExitRuntime {
     pub last_throughput_kbps: Option<u32>,
     pub observed_exit_ip: Option<String>,
     pub last_check_ts: Option<u64>,
+    pub last_standby_check_ts: Option<u64>,
     pub active_time_slot: Option<TimeSlot>,
     pub state: ExitRuntimeState,
     pub target_idx: usize,
@@ -36,6 +37,7 @@ impl PreservedExitRuntime {
             last_throughput_kbps: guard.telemetry.last_throughput_kbps,
             observed_exit_ip: guard.telemetry.observed_exit_ip.clone(),
             last_check_ts: guard.telemetry.last_check_ts,
+            last_standby_check_ts: guard.last_standby_check_ts,
             active_time_slot: guard.telemetry.active_time_slot,
             state: guard.telemetry.state.clone(),
             target_idx: guard.target_idx,
@@ -55,6 +57,7 @@ impl PreservedExitRuntime {
             last_throughput_kbps: guard.telemetry.last_throughput_kbps,
             observed_exit_ip: guard.telemetry.observed_exit_ip,
             last_check_ts: guard.telemetry.last_check_ts,
+            last_standby_check_ts: guard.last_standby_check_ts,
             active_time_slot: guard.telemetry.active_time_slot,
             state: guard.telemetry.state,
             target_idx: guard.target_idx,
@@ -125,6 +128,7 @@ pub(crate) fn apply_preserved_state(state: &mut ExitGuardState, prev: PreservedE
     state.path_breakers = prev.path_breakers;
     state.entry_breakers = prev.entry_breakers;
     state.ranker = prev.ranker;
+    state.last_standby_check_ts = prev.last_standby_check_ts;
     state.telemetry.active_time_slot = prev.active_time_slot;
 
     let Some(prev_id) = prev.active_path_id else {

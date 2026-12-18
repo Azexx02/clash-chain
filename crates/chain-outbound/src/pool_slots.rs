@@ -1,8 +1,47 @@
-use crate::asset::AssetPool;
+use crate::asset::{AssetPool, PhysicalNode};
 use crate::dag::CompiledPath;
-use crate::model::{ChainExitConfig, RelaySourceItem};
+use crate::model::{ChainExitConfig, NodeRef, RelaySourceItem};
 use crate::pool_expand::is_excluded;
 use std::net::IpAddr;
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn nodes_conflict_for_chain(
+    source_a: &str,
+    fp_a: &str,
+    name_a: &str,
+    domain_a: &str,
+    source_b: &str,
+    fp_b: &str,
+    name_b: &str,
+    domain_b: &str,
+) -> bool {
+    fp_a == fp_b || (source_a == source_b && name_a == name_b) || (!domain_a.is_empty() && domain_a == domain_b)
+}
+
+pub(crate) fn hop_conflicts_with_node(
+    hop: &NodeRef,
+    node: &PhysicalNode,
+    exit: &ChainExitConfig,
+    pool: &AssetPool,
+) -> bool {
+    nodes_conflict_for_chain(
+        &hop.source_id,
+        &hop.fingerprint,
+        &hop.display_name,
+        &hop.entry_domain,
+        &node.source_id,
+        &node.fingerprint,
+        &node.raw_name,
+        &node.entry_domain,
+    ) || same_single_package_only(
+        &hop.source_id,
+        &hop.fingerprint,
+        &node.source_id,
+        &node.fingerprint,
+        exit,
+        pool,
+    )
+}
 
 pub(crate) fn is_loopback_host(host: &str) -> bool {
     let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
@@ -26,9 +65,6 @@ pub(crate) fn same_single_package_only(
     exit: &ChainExitConfig,
     pool: &AssetPool,
 ) -> bool {
-    if a_source != b_source {
-        return false;
-    }
     let slots_a = collect_matching_slots(a_source, a_fp, exit, pool);
     let slots_b = collect_matching_slots(b_source, b_fp, exit, pool);
     if slots_a.is_empty() || slots_b.is_empty() {
@@ -69,6 +105,22 @@ fn collect_matching_slots(
                         .subscription(source_id)
                         .and_then(|sub| sub.groups.iter().find(|g| g.group_name == *group_name))
                         .is_some_and(|g| g.member_fingerprints.iter().any(|fp| fp == target_fp))
+                    && pool
+                        .find_by_key(target_source, target_fp)
+                        .is_some_and(|phys| !is_excluded(phys, exclude))
+            }
+            RelaySourceItem::CustomGroup { group_id, exclude, .. } => {
+                pool.custom_group_members(group_id)
+                    .iter()
+                    .any(|m| m.source_id == target_source && m.fingerprint == target_fp)
+                    && pool
+                        .find_by_key(target_source, target_fp)
+                        .is_some_and(|phys| !is_excluded(phys, exclude))
+            }
+            RelaySourceItem::CustomPackage { nodes, exclude, .. } => {
+                nodes
+                    .iter()
+                    .any(|m| m.source_id == target_source && m.fingerprint == target_fp)
                     && pool
                         .find_by_key(target_source, target_fp)
                         .is_some_and(|phys| !is_excluded(phys, exclude))

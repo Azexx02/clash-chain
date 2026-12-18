@@ -38,6 +38,7 @@ export function createDefaultRelayPool(): RelayPoolConfig {
     exclude: [],
     maxPerEntry: 2,
     maxHops: 2,
+    autoMaxHops: 2,
   }
 }
 
@@ -102,6 +103,7 @@ interface TopologyState {
   applySnapshot: (snapshot: ChainSnapshot) => void
   selectBoard: (boardId: string) => void
   selectExit: (exitId: string | null) => void
+  selectBoardAndExit: (boardId: string, exitId: string | null) => void
   saveBoards: (boards: WorkbenchBoard[], exits: ChainExit[]) => Promise<boolean>
   upsertExit: (exit: ChainExit) => Promise<boolean>
   deleteExit: (exitId: string) => Promise<boolean>
@@ -171,7 +173,12 @@ export const useTopologyStore = create<TopologyState>((set, get) => ({
 
   selectBoard: (boardId) => {
     const exits = get().chainExits
-    const boardExits = exits.filter((e) => e.boardId === boardId)
+    const boards = get().boards
+    const boardExits = exits.filter(
+      (e) =>
+        e.boardId === boardId ||
+        (!boards.some((b) => b.id === e.boardId) && boardId === boards[0]?.id),
+    )
     set({
       selectedBoardId: boardId,
       selectedExitId: boardExits[0]?.id ?? null,
@@ -179,6 +186,8 @@ export const useTopologyStore = create<TopologyState>((set, get) => ({
   },
 
   selectExit: (exitId) => set({ selectedExitId: exitId }),
+  selectBoardAndExit: (boardId, exitId) =>
+    set({ selectedBoardId: boardId, selectedExitId: exitId }),
   clearMutationError: () => set({ mutation: { status: 'idle' } }),
 
   saveBoards: async (boards, exits) => {
