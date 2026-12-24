@@ -1,27 +1,33 @@
 use crate::asset::AssetPool;
 use crate::error::ChainError;
-use crate::model::{
-    ChainWorkspaceConfig, ClaimTarget, GraphEndpoint, Layer2Engine, ManualPathSpec, NodeRef, OutboundTarget,
-    RelaySourceItem, RoutineRuleTarget,
+use crate::model::{ChainWorkspaceConfig, ClaimTarget, Layer2Engine, OutboundTarget, RoutineRuleTarget};
+use crate::rebind_cleanup::{
+    prune_excluded_tokens, reconcile_custom_groups, reconcile_edges, reconcile_manual_path, reconcile_outbound_target,
+    reconcile_sources,
 };
-use crate::telemetry::{AlertSeverity, CompileAlert};
-use serde_yaml_ng::Value;
-use std::collections::HashMap;
+use crate::telemetry::CompileAlert;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Default)]
+pub struct RebindResult {
+    pub alerts: Vec<CompileAlert>,
+    pub changed: bool,
+}
 
 /// Parses persisted workspace YAML, seamlessly migrating legacy Mode 2B settings to Mode 2A.
 pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceConfig, bool), ChainError> {
-    let mut doc: Value = serde_yaml_ng::from_str(raw).map_err(|source| ChainError::YamlBoundary {
+    let mut doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(raw).map_err(|source| ChainError::YamlBoundary {
         context: "parsing chain_outbound.yaml".to_owned(),
         source,
     })?;
     let mut migrated = false;
 
-    if let Some(routing) = doc.get_mut("routing").and_then(Value::as_mapping_mut) {
+    if let Some(routing) = doc.get_mut("routing").and_then(serde_yaml_ng::Value::as_mapping_mut) {
         let is_legacy_engine = routing
             .get("layer2Engine")
-            .and_then(Value::as_mapping)
+            .and_then(serde_yaml_ng::Value::as_mapping)
             .and_then(|m| m.get("type"))
-            .and_then(Value::as_str)
+            .and_then(serde_yaml_ng::Value::as_str)
             == Some("primarySubscription");
         if is_legacy_engine {
             let builtin =
@@ -29,16 +35,16 @@ pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceC
                     context: "migrating legacy layer2Engine".to_owned(),
                     source,
                 })?;
-            routing.insert(Value::from("layer2Engine"), builtin);
+            routing.insert(serde_yaml_ng::Value::from("layer2Engine"), builtin);
             migrated = true;
         }
 
         for field in ["defaultOutbound", "globalOutbound"] {
             let is_legacy_target = routing
                 .get(field)
-                .and_then(Value::as_mapping)
+                .and_then(serde_yaml_ng::Value::as_mapping)
                 .and_then(|m| m.get("kind"))
-                .and_then(Value::as_str)
+                .and_then(serde_yaml_ng::Value::as_str)
                 == Some("primaryGroup");
             if is_legacy_target {
                 let direct =
@@ -46,7 +52,7 @@ pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceC
                         context: format!("migrating legacy {field}"),
                         source,
                     })?;
-                routing.insert(Value::from(field), direct);
+                routing.insert(serde_yaml_ng::Value::from(field), direct);
                 migrated = true;
             }
         }
@@ -67,80 +73,137 @@ pub fn parse_workspace_yaml_with_migration(raw: &str) -> Result<(ChainWorkspaceC
     Ok((workspace, migrated))
 }
 
-/// Rebinds persisted node references by `(source_id, fingerprint)` so node renames keep routes intact.
-pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) -> Vec<CompileAlert> {
+/// Rebinds persisted references by `(source_id, fingerprint)` and prunes deleted upstream entries.
+pub fn reconcile_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) -> RebindResult {
     let mut alerts = Vec::new();
+    let mut changed = false;
+
+    prune_excluded_tokens(&mut workspace.subscription_excluded_nodes, pool, &mut changed);
+    prune_excluded_tokens(&mut workspace.excluded_relay_nodes, pool, &mut changed);
+    reconcile_custom_groups(workspace, pool, &mut alerts, &mut changed);
+
     let group_names: HashMap<String, String> = workspace
         .custom_groups
         .iter()
         .map(|g| (g.id.clone(), g.name.clone()))
         .collect();
-    for exit in &mut workspace.chain_exits {
-        rebind_node_ref(&mut exit.exit_node, pool, &mut alerts, Some(&exit.id), "exit");
-        rebind_sources(
-            &mut exit.relay_pool.tier1_sources,
-            pool,
-            &group_names,
-            &mut alerts,
-            &exit.id,
-        );
-        rebind_sources(
-            &mut exit.relay_pool.tier2_sources,
-            pool,
-            &group_names,
-            &mut alerts,
-            &exit.id,
-        );
-        if let Some(primary) = &mut exit.manual_route.primary {
-            rebind_manual_path(primary, pool, &mut alerts, &exit.id);
-        }
-        for backup in &mut exit.manual_route.backups {
-            rebind_manual_path(backup, pool, &mut alerts, &exit.id);
-        }
-        for edge in &mut exit.manual_route.edges {
-            if let GraphEndpoint::Node { node } = &mut edge.from {
-                rebind_node_ref(node, pool, &mut alerts, Some(&exit.id), "graph_edge");
-            }
-            if let GraphEndpoint::Node { node } = &mut edge.to {
-                rebind_node_ref(node, pool, &mut alerts, Some(&exit.id), "graph_edge");
-            }
-        }
-    }
+    let valid_group_ids: HashSet<String> = group_names.keys().cloned().collect();
+    let board_names: HashMap<String, String> = workspace
+        .boards
+        .iter()
+        .map(|b| (b.id.clone(), b.name.clone()))
+        .collect();
+    let mut empty_pkg_reported: HashSet<(String, String)> = HashSet::new();
 
     for board in &mut workspace.boards {
-        rebind_sources(
+        reconcile_sources(
             &mut board.relay_pool.tier1_sources,
             pool,
             &group_names,
-            &mut alerts,
             &board.id,
+            &board.name,
+            &mut empty_pkg_reported,
+            &mut alerts,
+            &mut changed,
         );
-        rebind_sources(
+        reconcile_sources(
             &mut board.relay_pool.tier2_sources,
             pool,
             &group_names,
-            &mut alerts,
             &board.id,
+            &board.name,
+            &mut empty_pkg_reported,
+            &mut alerts,
+            &mut changed,
         );
-        for edge in &mut board.shared_edges {
-            if let GraphEndpoint::Node { node } = &mut edge.from {
-                rebind_node_ref(node, pool, &mut alerts, None, "board_shared_edge");
-            }
-            if let GraphEndpoint::Node { node } = &mut edge.to {
-                rebind_node_ref(node, pool, &mut alerts, None, "board_shared_edge");
-            }
-        }
+        reconcile_edges(
+            &mut board.shared_edges,
+            pool,
+            &board.relay_pool,
+            &valid_group_ids,
+            &mut changed,
+        );
     }
 
-    for group in &mut workspace.custom_groups {
-        for member in &mut group.members {
-            rebind_node_ref(member, pool, &mut alerts, None, &group.id);
+    for exit in &mut workspace.chain_exits {
+        // Fixed exit nodes are never auto-pruned; compiler emits a single fail-closed EXIT_NODE_MISSING alert.
+        if let Some(found) = pool.find_node(&exit.exit_node) {
+            let updated = found.to_node_ref();
+            if exit.exit_node != updated {
+                exit.exit_node = updated;
+                changed = true;
+            }
         }
+        let board_name = board_names
+            .get(&exit.board_id)
+            .map_or(exit.board_id.as_str(), String::as_str);
+        reconcile_sources(
+            &mut exit.relay_pool.tier1_sources,
+            pool,
+            &group_names,
+            &exit.board_id,
+            board_name,
+            &mut empty_pkg_reported,
+            &mut alerts,
+            &mut changed,
+        );
+        reconcile_sources(
+            &mut exit.relay_pool.tier2_sources,
+            pool,
+            &group_names,
+            &exit.board_id,
+            board_name,
+            &mut empty_pkg_reported,
+            &mut alerts,
+            &mut changed,
+        );
+        if exit
+            .manual_route
+            .primary
+            .as_mut()
+            .is_some_and(|p| !reconcile_manual_path(p, pool, &mut changed))
+        {
+            exit.manual_route.primary = None;
+            changed = true;
+        }
+        let before_backups = exit.manual_route.backups.len();
+        exit.manual_route
+            .backups
+            .retain_mut(|b| reconcile_manual_path(b, pool, &mut changed));
+        if exit.manual_route.backups.len() != before_backups {
+            changed = true;
+        }
+        reconcile_edges(
+            &mut exit.manual_route.edges,
+            pool,
+            &exit.relay_pool,
+            &valid_group_ids,
+            &mut changed,
+        );
     }
+
+    reconcile_routing_targets(workspace, pool, &valid_group_ids, &mut changed);
+    RebindResult { alerts, changed }
+}
+
+fn reconcile_routing_targets(
+    workspace: &mut ChainWorkspaceConfig,
+    pool: &AssetPool,
+    valid_group_ids: &HashSet<String>,
+    changed: &mut bool,
+) {
+    reconcile_outbound_target(&mut workspace.routing.default_outbound, pool, valid_group_ids, changed);
+    reconcile_outbound_target(&mut workspace.routing.global_outbound, pool, valid_group_ids, changed);
 
     for claim in &mut workspace.routing.layer1_claims {
-        if let ClaimTarget::RegularNode { node } = &mut claim.target {
-            rebind_node_ref(node, pool, &mut alerts, None, &claim.id);
+        if let ClaimTarget::RegularNode { node } = &mut claim.target
+            && let Some(found) = pool.find_node(node)
+        {
+            let updated = found.to_node_ref();
+            if *node != updated {
+                *node = updated;
+                *changed = true;
+            }
         }
     }
     let Layer2Engine::Builtin {
@@ -149,109 +212,46 @@ pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) 
         ..
     } = &mut workspace.routing.layer2_engine;
     for rs in rule_sets {
-        if let RoutineRuleTarget::RegularNode { node } = &mut rs.target {
-            rebind_node_ref(node, pool, &mut alerts, None, &rs.name);
+        if let RoutineRuleTarget::RegularNode { node } = &mut rs.target
+            && let Some(found) = pool.find_node(node)
+        {
+            let updated = found.to_node_ref();
+            if *node != updated {
+                *node = updated;
+                *changed = true;
+            }
         }
+    }
+    let before_policies = subscription_policies.len();
+    subscription_policies.retain(|policy| pool.subscription(&policy.source_id).is_some());
+    if subscription_policies.len() != before_policies {
+        *changed = true;
     }
     for policy in subscription_policies {
         for sg in &mut policy.specialized_groups {
-            if let RoutineRuleTarget::RegularNode { node } = &mut sg.target {
-                rebind_node_ref(node, pool, &mut alerts, None, &sg.group_name);
+            if let RoutineRuleTarget::RegularNode { node } = &mut sg.target
+                && let Some(found) = pool.find_node(node)
+            {
+                let updated = found.to_node_ref();
+                if *node != updated {
+                    *node = updated;
+                    *changed = true;
+                }
             }
         }
-        if let RoutineRuleTarget::RegularNode { node } = &mut policy.generic_main_target {
-            rebind_node_ref(node, pool, &mut alerts, None, "generic_main_target");
-        }
-    }
-    if let OutboundTarget::RegularNode { node } = &mut workspace.routing.default_outbound {
-        rebind_node_ref(node, pool, &mut alerts, None, "default_outbound");
-    }
-    if let OutboundTarget::RegularNode { node } = &mut workspace.routing.global_outbound {
-        rebind_node_ref(node, pool, &mut alerts, None, "global_outbound");
-    }
-    alerts
-}
-
-fn rebind_sources(
-    sources: &mut Vec<RelaySourceItem>,
-    pool: &AssetPool,
-    group_names: &HashMap<String, String>,
-    alerts: &mut Vec<CompileAlert>,
-    exit_id: &str,
-) {
-    let mut kept = Vec::with_capacity(sources.len());
-    for mut item in sources.drain(..) {
-        match &mut item {
-            RelaySourceItem::Node { node } => {
-                if let Some(resolved) = pool.find_node(node) {
-                    *node = resolved.to_node_ref();
-                    kept.push(item);
-                } else {
-                    alerts.push(CompileAlert {
-                        code: "RELAY_NODE_MISSING".to_owned(),
-                        severity: AlertSeverity::Warning,
-                        message: format!(
-                            "Relay node '{}' is no longer in source '{}' and was skipped",
-                            node.display_name, node.source_id
-                        ),
-                        exit_id: Some(exit_id.to_owned()),
-                        claim_id: None,
-                    });
-                }
-            }
-            RelaySourceItem::Subscription { source_id, label, .. } => {
-                if let Some(sub) = pool.subscription(source_id) {
-                    *label = sub.label.clone();
-                }
-                kept.push(item);
-            }
-            RelaySourceItem::Group { .. } => kept.push(item),
-            RelaySourceItem::CustomGroup { group_id, label, .. } => {
-                if let Some(name) = group_names.get(group_id) {
-                    *label = name.clone();
-                }
-                kept.push(item);
-            }
-            RelaySourceItem::CustomPackage { nodes, .. } => {
-                for node in nodes {
-                    rebind_node_ref(node, pool, alerts, Some(exit_id), "custom_package");
-                }
-                kept.push(item);
+        if let RoutineRuleTarget::RegularNode { node } = &mut policy.generic_main_target
+            && let Some(found) = pool.find_node(node)
+        {
+            let updated = found.to_node_ref();
+            if *node != updated {
+                *node = updated;
+                *changed = true;
             }
         }
     }
-    *sources = kept;
 }
 
-fn rebind_manual_path(path: &mut ManualPathSpec, pool: &AssetPool, alerts: &mut Vec<CompileAlert>, exit_id: &str) {
-    for hop in &mut path.hops {
-        rebind_node_ref(hop, pool, alerts, Some(exit_id), "manual_hop");
-    }
-}
-
-fn rebind_node_ref(
-    node: &mut NodeRef,
-    pool: &AssetPool,
-    alerts: &mut Vec<CompileAlert>,
-    exit_id: Option<&str>,
-    role: &str,
-) {
-    if let Some(found) = pool.find_node(node) {
-        *node = found.to_node_ref();
-        return;
-    }
-    alerts.push(CompileAlert {
-        code: "NODE_MISSING".to_owned(),
-        severity: if role == "exit" {
-            AlertSeverity::Error
-        } else {
-            AlertSeverity::Warning
-        },
-        message: format!(
-            "Referenced node '{}' ({role}) missing from source '{}'",
-            node.display_name, node.source_id
-        ),
-        exit_id: exit_id.map(str::to_owned),
-        claim_id: None,
-    });
+/// Rebinds persisted node references by `(source_id, fingerprint)` so node renames keep routes intact.
+pub fn rebind_workspace(workspace: &mut ChainWorkspaceConfig, pool: &AssetPool) -> Vec<CompileAlert> {
+    reconcile_workspace(workspace, pool).alerts
 }

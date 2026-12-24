@@ -66,6 +66,7 @@ pub(crate) async fn cleanup_profile_files(files: Vec<String>) {
                 path.display()
             );
         }
+        crate::enhance::invalidate_chain_item(&path);
     }
 }
 

@@ -1,11 +1,25 @@
 import { AlertTriangle, ShieldAlert, X } from 'lucide-react'
 
+import type { NavSection } from '@/components/layout/Sidebar'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/locales/messages'
 import { useRoutingStore } from '@/stores/routingStore'
 import { useTopologyStore } from '@/stores/topologyStore'
 
-export function GlobalAlertBanners() {
+const NAV_SECTIONS = new Set<NavSection>([
+  'home',
+  'workbench',
+  'routing',
+  'subscriptions',
+  'audit',
+  'settings',
+])
+
+interface GlobalAlertBannersProps {
+  onNavigate: (section: NavSection) => void
+}
+
+export function GlobalAlertBanners({ onNavigate }: GlobalAlertBannersProps) {
   const t = useT()
   const globalBypassWarning = useRoutingStore((s) => s.globalBypassWarning)
   const alerts = useRoutingStore((s) => s.alerts)
@@ -14,10 +28,24 @@ export function GlobalAlertBanners() {
   const clearActionError = useRoutingStore((s) => s.clearActionError)
   const mutation = useTopologyStore((s) => s.mutation)
   const clearMutationError = useTopologyStore((s) => s.clearMutationError)
+  const selectBoardAndExit = useTopologyStore((s) => s.selectBoardAndExit)
 
   const criticalAlerts = alerts.filter(
     (a) => a.severity === 'error' || a.severity === 'warning',
   )
+
+  const handleLocate = (
+    section: string | null | undefined,
+    boardId: string | null | undefined,
+    exitId: string | null | undefined,
+  ) => {
+    if (!section || !NAV_SECTIONS.has(section as NavSection)) return
+    if (section === 'workbench') {
+      const targetBoard = boardId ?? useTopologyStore.getState().selectedBoardId
+      selectBoardAndExit(targetBoard, exitId ?? null)
+    }
+    onNavigate(section as NavSection)
+  }
 
   return (
     <div className="flex flex-col">
@@ -44,16 +72,43 @@ export function GlobalAlertBanners() {
         </div>
       )}
 
-      {criticalAlerts.map((alert) => (
-        <div
-          key={`${alert.code}:${alert.exitId ?? ''}:${alert.claimId ?? ''}`}
-          className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive"
-        >
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          <span className="font-medium">[{alert.code}]</span>
-          <span>{alert.message}</span>
-        </div>
-      ))}
+      {criticalAlerts.map((alert) => {
+        const isWarn = alert.severity === 'warning'
+        const navSection = alert.navSection ?? null
+        const boardId = alert.boardId ?? null
+        const canLocate =
+          navSection !== null && NAV_SECTIONS.has(navSection as NavSection)
+        return (
+          <div
+            key={`${alert.code}:${alert.exitId ?? ''}:${alert.claimId ?? ''}:${alert.message}`}
+            className={
+              isWarn
+                ? 'flex items-center justify-between gap-2 border-b border-warning/40 bg-warning/15 px-4 py-1.5 text-xs text-warning-foreground dark:text-warning'
+                : 'flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive'
+            }
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {isWarn ? (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="shrink-0 font-medium">[{alert.code}]</span>
+              <span className="truncate">{alert.message}</span>
+            </div>
+            {canLocate && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 shrink-0 px-2 text-[11px]"
+                onClick={() => handleLocate(navSection, boardId, alert.exitId)}
+              >
+                {t.alertLocateBtn}
+              </Button>
+            )}
+          </div>
+        )
+      })}
 
       {actionError !== null && (
         <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">

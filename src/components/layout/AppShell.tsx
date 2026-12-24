@@ -19,7 +19,7 @@ export function AppShell({
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
       <Sidebar active={activeSection} onSelect={onSelectSection} />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <GlobalAlertBanners />
+        <GlobalAlertBanners onNavigate={onSelectSection} />
         <main className="min-h-0 flex-1 overflow-hidden">
           {activeSection === 'workbench' ? (
             <div className="h-full w-full">{children}</div>

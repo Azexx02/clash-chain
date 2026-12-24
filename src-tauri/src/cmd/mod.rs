@@ -93,12 +93,15 @@ pub fn proxy_aware_error(error: &anyhow::Error) -> CommandFailure {
 
 // Command modules
 pub mod app;
+pub mod app_update;
+mod audit_map;
 mod audit_process;
 pub mod backup;
 pub mod chain;
 pub mod chain_rules;
 pub mod clash;
 pub mod dashboard;
+mod dashboard_geoip;
 mod dashboard_memory;
 pub mod lightweight;
 pub mod listener;
@@ -118,6 +121,7 @@ pub mod webdav;
 
 // Re-export all command functions for backwards compatibility
 pub use app::*;
+pub use app_update::*;
 pub use backup::*;
 pub use chain::*;
 pub use chain_rules::*;

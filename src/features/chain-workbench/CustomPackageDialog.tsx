@@ -1,4 +1,4 @@
-import { Check, Search } from 'lucide-react'
+import { Check, ListChecks, ListX, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import type { NodeRef, SubscriptionSummary } from '@/api/chain'
@@ -68,9 +68,18 @@ function CustomPackageForm({
   const [tier, setTier] = useState<1 | 2>(editing?.tier ?? initialTier)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Map<string, NodeRef>>(() => {
+    const valid = new Map<string, NodeRef>()
+    for (const sub of subscriptions) {
+      for (const node of sub.nodes) {
+        const key = nodeKey(node)
+        if (!excludedTokens.has(key)) valid.set(key, node)
+      }
+    }
     const map = new Map<string, NodeRef>()
     for (const node of editing?.nodes ?? []) {
-      map.set(nodeKey(node), node)
+      const key = nodeKey(node)
+      const fresh = valid.get(key)
+      if (fresh) map.set(key, fresh)
     }
     return map
   })
@@ -98,6 +107,22 @@ function CustomPackageForm({
       const next = new Map(prev)
       if (next.has(key)) next.delete(key)
       else next.set(key, node)
+      return next
+    })
+  }
+
+  const selectGroupNodes = (nodes: NodeRef[]) => {
+    setSelected((prev) => {
+      const next = new Map(prev)
+      for (const node of nodes) next.set(nodeKey(node), node)
+      return next
+    })
+  }
+
+  const deselectGroupNodes = (nodes: NodeRef[]) => {
+    setSelected((prev) => {
+      const next = new Map(prev)
+      for (const node of nodes) next.delete(nodeKey(node))
       return next
     })
   }
@@ -175,51 +200,85 @@ function CustomPackageForm({
               </p>
             ) : (
               <div className="space-y-3">
-                {groupedSubs.map((group) => (
-                  <div key={group.sourceId} className="space-y-1">
-                    <p className="px-1 text-[11px] font-medium text-muted-foreground">
-                      {group.label}
-                    </p>
-                    <div className="space-y-1">
-                      {group.nodes.map((node) => {
-                        const key = nodeKey(node)
-                        const checked = selected.has(key)
-                        return (
-                          <button
-                            key={key}
+                {groupedSubs.map((group) => {
+                  const groupSelectedCount = group.nodes.filter((n) =>
+                    selected.has(nodeKey(n)),
+                  ).length
+                  return (
+                    <div key={group.sourceId} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <p className="truncate text-[11px] font-medium text-muted-foreground">
+                          {group.label} ({groupSelectedCount}/
+                          {group.nodes.length})
+                        </p>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
                             type="button"
-                            onClick={() => toggleNode(node)}
-                            className={cn(
-                              'flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors',
-                              checked
-                                ? 'border-primary/60 bg-primary/10 text-foreground'
-                                : 'border-transparent hover:bg-muted/60 text-foreground',
-                            )}
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            title={t.customGroupSelectAll}
+                            aria-label={t.customGroupSelectAll}
+                            disabled={groupSelectedCount === group.nodes.length}
+                            onClick={() => selectGroupNodes(group.nodes)}
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate font-medium">
-                                {node.displayName}
-                              </div>
-                              <div className="truncate text-[10px] text-muted-foreground">
-                                {node.entryDomain}
-                              </div>
-                            </div>
-                            <span
+                            <ListChecks className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6"
+                            title={t.customGroupDeselectAll}
+                            aria-label={t.customGroupDeselectAll}
+                            disabled={groupSelectedCount === 0}
+                            onClick={() => deselectGroupNodes(group.nodes)}
+                          >
+                            <ListX className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        {group.nodes.map((node) => {
+                          const key = nodeKey(node)
+                          const checked = selected.has(key)
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => toggleNode(node)}
                               className={cn(
-                                'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                                'flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors',
                                 checked
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-border bg-background',
+                                  ? 'border-primary/60 bg-primary/10 text-foreground'
+                                  : 'border-transparent hover:bg-muted/60 text-foreground',
                               )}
                             >
-                              {checked ? <Check className="h-3 w-3" /> : null}
-                            </span>
-                          </button>
-                        )
-                      })}
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-medium">
+                                  {node.displayName}
+                                </div>
+                                <div className="truncate text-[10px] text-muted-foreground">
+                                  {node.entryDomain}
+                                </div>
+                              </div>
+                              <span
+                                className={cn(
+                                  'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                                  checked
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : 'border-border bg-background',
+                                )}
+                              >
+                                {checked ? <Check className="h-3 w-3" /> : null}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </ScrollArea>

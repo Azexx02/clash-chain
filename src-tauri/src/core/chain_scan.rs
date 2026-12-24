@@ -133,12 +133,30 @@ impl ChainRuntimeService {
 
     pub async fn save_custom_proxy_groups(&self, groups: Vec<CustomProxyGroup>) -> anyhow::Result<ChainSnapshotView> {
         self.mutate_workspace(|ws| {
-            let valid_ids: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
-            if matches!(&ws.routing.default_outbound, OutboundTarget::CustomGroup { group_id } if !valid_ids.contains(group_id.as_str())) {
+            let valid_ids: HashSet<String> = groups.iter().map(|g| g.id.clone()).collect();
+            if matches!(&ws.routing.default_outbound, OutboundTarget::CustomGroup { group_id } if !valid_ids.contains(group_id)) {
                 ws.routing.default_outbound = OutboundTarget::Direct;
             }
-            if matches!(&ws.routing.global_outbound, OutboundTarget::CustomGroup { group_id } if !valid_ids.contains(group_id.as_str())) {
+            if matches!(&ws.routing.global_outbound, OutboundTarget::CustomGroup { group_id } if !valid_ids.contains(group_id)) {
                 ws.routing.global_outbound = OutboundTarget::Direct;
+            }
+            let keep_src = |src: &chain_outbound::RelaySourceItem| {
+                !matches!(src, chain_outbound::RelaySourceItem::CustomGroup { group_id, .. } if !valid_ids.contains(group_id))
+            };
+            let keep_edge = |edge: &chain_outbound::ManualGraphEdge| {
+                let from_ok = !matches!(&edge.from, chain_outbound::GraphEndpoint::CustomGroup { group_id, .. } if !valid_ids.contains(group_id));
+                let to_ok = !matches!(&edge.to, chain_outbound::GraphEndpoint::CustomGroup { group_id, .. } if !valid_ids.contains(group_id));
+                from_ok && to_ok
+            };
+            for board in &mut ws.boards {
+                board.relay_pool.tier1_sources.retain(keep_src);
+                board.relay_pool.tier2_sources.retain(keep_src);
+                board.shared_edges.retain(keep_edge);
+            }
+            for exit in &mut ws.chain_exits {
+                exit.relay_pool.tier1_sources.retain(keep_src);
+                exit.relay_pool.tier2_sources.retain(keep_src);
+                exit.manual_route.edges.retain(keep_edge);
             }
             ws.custom_groups = groups;
             Ok(())
@@ -149,6 +167,19 @@ impl ChainRuntimeService {
     pub async fn save_probe_settings(&self, probe: ProbeSettings) -> anyhow::Result<ChainSnapshotView> {
         self.mutate_workspace(|ws| {
             ws.probe = probe;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn toggle_exit_pause(&self, exit_id: &str, paused: bool) -> anyhow::Result<ChainSnapshotView> {
+        self.mutate_workspace(|ws| {
+            let exit = ws
+                .chain_exits
+                .iter_mut()
+                .find(|e| e.id == exit_id)
+                .ok_or_else(|| anyhow::anyhow!("chain exit '{exit_id}' not found"))?;
+            exit.paused = paused;
             Ok(())
         })
         .await
@@ -170,6 +201,9 @@ impl ChainRuntimeService {
             }
             if matches!(&ws.routing.global_outbound, OutboundTarget::ChainExit { exit_id: id } if id == exit_id) {
                 ws.routing.global_outbound = OutboundTarget::Direct;
+            }
+            for group in &mut ws.custom_groups {
+                group.exit_ids.retain(|id| id != exit_id);
             }
             Ok(())
         })

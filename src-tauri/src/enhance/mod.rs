@@ -1,5 +1,6 @@
 mod chain;
 
+pub(crate) use self::chain::invalidate_chain_item;
 use self::chain::load_chain_item;
 use crate::config::dns::{DnsOverrideState, dns_override_source};
 use crate::core::handle::Handle;

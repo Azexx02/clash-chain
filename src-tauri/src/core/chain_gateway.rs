@@ -259,19 +259,35 @@ pub(crate) async fn load_asset_pool(profiles: &IProfiles) -> Result<AssetPool> {
         let (Some(uid), Some(file)) = (item.uid.as_ref(), item.file.as_ref()) else {
             continue;
         };
-        let label = item.name.as_deref().unwrap_or(uid.as_str()).to_owned();
+        let label = item
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(uid.as_str())
+            .to_owned();
         let path = profiles_dir.join(file.as_str());
-        let Ok(raw) = fs::read_to_string(&path).await else {
-            continue;
+        let raw = match fs::read_to_string(&path).await {
+            Ok(raw) => raw,
+            Err(err) => {
+                subscriptions.push(SubscriptionAsset::failed(
+                    uid.to_string(),
+                    label,
+                    format!("读取订阅文件失败: {err}"),
+                ));
+                continue;
+            }
         };
         match serde_yaml_ng::from_str::<Mapping>(&raw) {
             Ok(mapping) => {
                 subscriptions.push(SubscriptionAsset::from_mapping(uid.to_string(), label, &mapping));
             }
             Err(err) => {
-                let mut asset = SubscriptionAsset::from_mapping(uid.to_string(), label, &Mapping::new());
-                asset.warnings.push(format!("YAML parse error: {err}"));
-                subscriptions.push(asset);
+                subscriptions.push(SubscriptionAsset::failed(
+                    uid.to_string(),
+                    label,
+                    format!("YAML parse error: {err}"),
+                ));
             }
         }
     }

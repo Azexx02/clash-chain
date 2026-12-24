@@ -116,8 +116,9 @@ fn resolve_claim_target(
             if let Some(physical) = pool.find_node(node) {
                 return physical.effective_proxy_name().to_owned();
             }
+            let src_label = pool.source_label(&node.source_id);
             let reason = format!(
-                "Node '{}' referenced by claim '{}' is missing",
+                "Node '{}' (source: {src_label}) referenced by claim '{}' is missing",
                 node.display_name, claim.name
             );
             apply_claim_fail_policy(claim, reason, None, default_outbound_target, alerts)
@@ -158,6 +159,8 @@ fn apply_claim_fail_policy(
                 message: format!("{reason}; compiled to REJECT (fail-closed)"),
                 exit_id,
                 claim_id: Some(claim.id.clone()),
+                nav_section: Some("routing".to_owned()),
+                board_id: None,
             });
             "REJECT".to_owned()
         }
@@ -168,6 +171,8 @@ fn apply_claim_fail_policy(
                 message: format!("{reason}; fell back to default outbound"),
                 exit_id,
                 claim_id: Some(claim.id.clone()),
+                nav_section: Some("routing".to_owned()),
+                board_id: None,
             });
             if default_outbound_target == "REJECT" {
                 "REJECT".to_owned()

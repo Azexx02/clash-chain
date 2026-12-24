@@ -1,13 +1,12 @@
-use super::audit_process::{OsSocketProcessIndex, resolve_connection_process};
+use super::audit_map::{AuditLabelMaps, map_connection_audit};
 use super::{CmdResult, StringifyErr as _, coded_error};
 use crate::core::chain_runtime::{ChainRuntimeService, ChainSnapshotView};
 use crate::core::handle::Handle;
 use chain_outbound::{
-    ChainExitConfig, ClaimMatch, ClientRoutingConfig, CustomProxyGroup, ExitIpCheckResult, ManualScanReport, NodeRef,
+    ChainExitConfig, ClientRoutingConfig, CustomProxyGroup, ExitIpCheckResult, ManualScanReport, NodeRef,
     OutboundTarget, ProbeSettings, RoutingMode, WorkbenchBoard,
 };
 use std::collections::HashMap;
-use tauri_plugin_mihomo::models::Connection;
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -216,137 +215,24 @@ pub async fn get_active_connections_audit() -> CmdResult<Vec<ConnectionAuditItem
         .iter()
         .map(|e| (e.id.as_str(), e.display_name.as_str()))
         .collect();
+    let sub_labels: HashMap<&str, &str> = snapshot
+        .subscriptions
+        .iter()
+        .map(|s| (s.source_id.as_str(), s.label.as_str()))
+        .collect();
     let (group_labels, ruleset_names) = super::chain_rules::build_audit_label_maps(&snapshot);
+    let labels = AuditLabelMaps {
+        exit_names,
+        sub_labels,
+        group_labels,
+        ruleset_names,
+    };
 
     let mut os_index = None;
     Ok(connections
         .connections
         .unwrap_or_default()
         .into_iter()
-        .map(|c| {
-            map_connection_audit(
-                c,
-                &snapshot,
-                &exit_names,
-                &group_labels,
-                &ruleset_names,
-                rule_index.as_ref(),
-                &mut os_index,
-            )
-        })
+        .map(|c| map_connection_audit(c, &snapshot, &labels, rule_index.as_ref(), &mut os_index))
         .collect())
-}
-
-fn map_connection_audit(
-    conn: Connection,
-    snapshot: &ChainSnapshotView,
-    exit_names: &HashMap<&str, &str>,
-    group_labels: &HashMap<String, String>,
-    ruleset_names: &HashMap<String, String>,
-    rule_index: Option<&chain_outbound::CompiledRuleIndex>,
-    os_index: &mut Option<OsSocketProcessIndex>,
-) -> ConnectionAuditItem {
-    let resolved_process = resolve_connection_process(&conn, os_index);
-    let chain_exit_id = conn.chains.iter().find_map(|c| {
-        c.strip_prefix("_co.")
-            .and_then(|rest| rest.strip_suffix(".sel"))
-            .map(str::to_owned)
-    });
-    let outbound_label = if let Some(exit_id) = chain_exit_id.as_deref() {
-        exit_names
-            .get(exit_id)
-            .map_or_else(|| format!("🔒 {exit_id}"), |name| format!("🔒 {name}"))
-    } else if let Some(label) = conn.chains.iter().find_map(|c| group_labels.get(c).cloned()) {
-        label
-    } else {
-        conn.chains.first().cloned().unwrap_or_else(|| "DIRECT".to_owned())
-    };
-    let observed_exit_ip = chain_exit_id
-        .as_deref()
-        .and_then(|id| snapshot.telemetry.get(id))
-        .and_then(|t| t.observed_exit_ip.clone());
-
-    let matched_layer = classify_matched_layer(&conn, &resolved_process.name, snapshot, rule_index);
-    let rule_payload = if conn.rule.eq_ignore_ascii_case("RuleSet") {
-        ruleset_names
-            .get(conn.rule_payload.trim())
-            .cloned()
-            .unwrap_or(conn.rule_payload)
-    } else {
-        conn.rule_payload
-    };
-    let host = if conn.metadata.host.is_empty() {
-        conn.metadata.destination_ip.clone()
-    } else {
-        conn.metadata.host
-    };
-
-    ConnectionAuditItem {
-        id: conn.id,
-        process: resolved_process.name,
-        process_path: resolved_process.path,
-        process_source: resolved_process.source.to_owned(),
-        inbound_type: conn.metadata.connection_type.as_str().to_owned(),
-        host,
-        destination_ip: conn.metadata.destination_ip,
-        destination_port: conn.metadata.destination_port,
-        network: conn.metadata.network.as_str().to_owned(),
-        matched_layer,
-        rule: conn.rule,
-        rule_payload,
-        outbound_label,
-        chain_exit_id,
-        observed_exit_ip,
-        upload: conn.upload,
-        download: conn.download,
-    }
-}
-
-fn classify_matched_layer(
-    conn: &Connection,
-    resolved_process: &str,
-    snapshot: &ChainSnapshotView,
-    rule_index: Option<&chain_outbound::CompiledRuleIndex>,
-) -> String {
-    if snapshot.workspace.routing.mode == RoutingMode::Global {
-        return "global".to_owned();
-    }
-    if conn.rule == "Match" {
-        return "layer3_default".to_owned();
-    }
-    if let Some(layer) = rule_index.and_then(|idx| idx.classify(&conn.rule, &conn.rule_payload)) {
-        return layer.to_owned();
-    }
-    if (conn.chains.iter().any(|c| c == "DIRECT")
-        && (conn.rule_payload.contains("/8")
-            || conn.rule_payload.contains("::1/")
-            || conn.rule_payload.contains("fc00::")
-            || conn.rule_payload.contains("fe80::")))
-        || conn.rule_payload.contains("192.168.")
-    {
-        return "system_bypass".to_owned();
-    }
-    let hit_claim = snapshot
-        .workspace
-        .routing
-        .layer1_claims
-        .iter()
-        .filter(|c| c.enabled)
-        .any(|c| match &c.match_rule {
-            ClaimMatch::Process(p) => p.eq_ignore_ascii_case(resolved_process),
-            ClaimMatch::Domain(d) => {
-                let norm = d
-                    .trim()
-                    .trim_start_matches("*.")
-                    .trim_start_matches("+.")
-                    .trim_start_matches('.');
-                !norm.is_empty() && (conn.rule_payload.contains(norm) || conn.metadata.host.contains(norm))
-            }
-            ClaimMatch::Ip(ip) => conn.rule_payload.contains(ip.as_str()),
-            ClaimMatch::ServicePack(_) => false,
-        });
-    if hit_claim {
-        return "layer1_claim".to_owned();
-    }
-    "layer2_builtin".to_owned()
 }

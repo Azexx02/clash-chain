@@ -23,6 +23,11 @@ export const commands = {
     __TAURI_INVOKE<string[]>('get_network_interfaces'),
   getSystemHostname: () => __TAURI_INVOKE<string>('get_system_hostname'),
   restartApp: () => __TAURI_INVOKE<null>('restart_app'),
+  getAppVersion: () => __TAURI_INVOKE<string>('get_app_version'),
+  checkAppUpdate: () =>
+    __TAURI_INVOKE<AppUpdateInfo_Serialize>('check_app_update'),
+  openReleaseUrl: (url: string) =>
+    __TAURI_INVOKE<null>('open_release_url', { url }),
   installUpdate: (
     version: string,
     onEvent: Channel<DownloadEvent_Deserialize>,
@@ -290,6 +295,28 @@ export const commands = {
 /* Types */
 export type AlertSeverity = 'info' | 'warning' | 'error'
 
+export type AppUpdateInfo = AppUpdateInfo_Serialize | AppUpdateInfo_Deserialize
+
+export type AppUpdateInfo_Deserialize = {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  notes?: string | null
+  publishedAt?: string | null
+  releaseUrl: string
+  canInAppInstall: boolean
+}
+
+export type AppUpdateInfo_Serialize = {
+  currentVersion: string
+  latestVersion: string
+  hasUpdate: boolean
+  notes: string | null
+  publishedAt: string | null
+  releaseUrl: string
+  canInAppInstall: boolean
+}
+
 export type AutoProxy = {
   enable: boolean
   url: string
@@ -469,6 +496,8 @@ export type CompileAlert_Deserialize = {
   message: string
   exitId?: string | null
   claimId?: string | null
+  navSection?: string | null
+  boardId?: string | null
 }
 
 export type CompileAlert_Serialize = {
@@ -477,6 +506,8 @@ export type CompileAlert_Serialize = {
   message: string
   exitId: string | null
   claimId: string | null
+  navSection: string | null
+  boardId: string | null
 }
 
 export type ConnectionAuditItem =

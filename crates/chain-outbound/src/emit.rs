@@ -175,6 +175,8 @@ fn resolve_outbound_target(
                 message: format!("Selected fixed exit '{exit_id}' is unavailable; sealed to REJECT"),
                 exit_id: Some(exit_id.clone()),
                 claim_id: None,
+                nav_section: Some("home".to_owned()),
+                board_id: None,
             });
             "REJECT".to_owned()
         }
@@ -188,6 +190,8 @@ fn resolve_outbound_target(
                 message: format!("Selected custom group '{group_id}' has no members; fell back to DIRECT"),
                 exit_id: None,
                 claim_id: None,
+                nav_section: Some("subscriptions".to_owned()),
+                board_id: None,
             });
             "DIRECT".to_owned()
         }
@@ -311,4 +315,22 @@ fn probe_listener_value(slot: usize, probe_port: u16) -> Value {
     // Bind directly to _co.probe_sel* so loopback probes bypass GLOBAL outbound even in mode: global.
     listener.insert(Value::from("proxy"), Value::from(sel_name));
     Value::Mapping(listener)
+}
+
+pub(crate) fn empty_unhealthy_exit(exit: &ChainExitConfig, selector_group: String) -> CompiledExitInfo {
+    CompiledExitInfo {
+        exit_id: exit.id.clone(),
+        exit_fingerprint: exit.exit_node.fingerprint.clone(),
+        display_name: exit.display_name.clone(),
+        selector_group,
+        paths: Vec::new(),
+        default_path_obj: "REJECT".to_owned(),
+        relay_names: Vec::new(),
+        relay_probes: Vec::new(),
+        relay_proxy_map: HashMap::new(),
+        subscription_proxy_map: HashMap::new(),
+        paused: exit.paused,
+        strict_manual_only: exit.manual_route.strict_manual_only,
+        healthy: false,
+    }
 }

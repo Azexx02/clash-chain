@@ -127,10 +127,12 @@ jobs:
           pnpm run prebuild ${{ matrix.target }}
 
       - name: Tauri Build and Upload Release Assets
-        uses: tauri-apps/tauri-action@v1.0.0
+        uses: tauri-apps/tauri-action@v1.0.1
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
           tagName: ${{ needs.prepare.outputs.release_tag }}
@@ -140,7 +142,7 @@ jobs:
           releaseCommitish: ${{ github.sha }}
           tauriScript: pnpm
           args: --target ${{ matrix.target }}
-          uploadUpdaterJson: false
+          uploadUpdaterJson: true
 
   publish:
     name: Publish Release

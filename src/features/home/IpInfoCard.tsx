@@ -1,6 +1,7 @@
 import { Eye, EyeOff, MapPin, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
@@ -107,10 +108,11 @@ export function IpInfoCard({ outboundKey, knownExitIp }: IpInfoCardProps) {
             <h2 className="text-sm font-semibold text-foreground">
               {t.ipCardTitle}
             </h2>
-            {loading && info && (
-              <span className="text-[11px] text-muted-foreground">
-                {t.ipRefreshing}
-              </span>
+            {loading && (
+              <Badge variant="secondary" className="gap-1.5 text-[11px]">
+                <RefreshCw className="h-3 w-3 animate-spin" />
+                <span>{t.ipRefreshing}</span>
+              </Badge>
             )}
           </div>
           <Button
@@ -145,80 +147,111 @@ export function IpInfoCard({ outboundKey, knownExitIp }: IpInfoCardProps) {
             </Button>
           </div>
         ) : !info ? (
-          <p className="py-3 text-xs text-muted-foreground">{t.ipLoading}</p>
+          <div className="relative py-4">
+            <div className="grid grid-cols-1 gap-2.5 opacity-45 blur-[2px] sm:grid-cols-2">
+              <div className="h-4 w-32 rounded bg-muted" />
+              <div className="h-4 w-44 rounded bg-muted" />
+              <div className="h-4 w-40 rounded bg-muted" />
+              <div className="h-4 w-36 rounded bg-muted" />
+            </div>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1 text-xs font-medium text-foreground shadow-sm">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                <span>{t.ipLoading}</span>
+              </span>
+            </div>
+          </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                <span>{countryFlagEmoji(info.countryCode)}</span>
-                <span className="truncate">
-                  {info.country || pendingFieldText}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <span>{t.ipLabel}:</span>
-                <button
-                  type="button"
-                  title={t.ipCopyTip}
-                  onClick={() => {
-                    void handleCopyIp()
-                  }}
-                  className="truncate font-mono text-foreground hover:text-primary"
-                >
-                  {showIp ? info.ip : '••••••••••'}
-                </button>
-                <button
-                  type="button"
-                  title={showIp ? t.ipHideTip : t.ipShowTip}
-                  onClick={() => setShowIp((prev) => !prev)}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  {showIp ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
+          <div className="relative">
+            <div
+              className={cn(
+                'grid grid-cols-1 gap-3 text-xs transition-all duration-200 sm:grid-cols-2',
+                loading &&
+                  'pointer-events-none select-none opacity-55 blur-[3px]',
+              )}
+            >
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  <span>{countryFlagEmoji(info.countryCode)}</span>
+                  <span className="truncate">
+                    {info.country || pendingFieldText}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-muted-foreground">
+                  <span>{t.ipLabel}:</span>
+                  <button
+                    type="button"
+                    title={t.ipCopyTip}
+                    onClick={() => {
+                      void handleCopyIp()
+                    }}
+                    className="truncate font-mono text-foreground hover:text-primary"
+                  >
+                    {showIp ? info.ip : '••••••••••'}
+                  </button>
+                  <button
+                    type="button"
+                    title={showIp ? t.ipHideTip : t.ipShowTip}
+                    onClick={() => setShowIp((prev) => !prev)}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    {showIp ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  {copied && (
+                    <span className="text-[11px] text-success">
+                      {t.ipCopied}
+                    </span>
                   )}
-                </button>
-                {copied && (
-                  <span className="text-[11px] text-success">{t.ipCopied}</span>
-                )}
+                </div>
+                <div className="text-muted-foreground">
+                  {t.ipAsnLabel}:{' '}
+                  <span className="font-mono text-foreground">
+                    {info.asn > 0
+                      ? `AS${info.asn}`
+                      : isPartial && loading
+                        ? '…'
+                        : 'N/A'}
+                  </span>
+                </div>
               </div>
-              <div className="text-muted-foreground">
-                {t.ipAsnLabel}:{' '}
-                <span className="font-mono text-foreground">
-                  {info.asn > 0
-                    ? `AS${info.asn}`
-                    : isPartial && loading
-                      ? '…'
-                      : 'N/A'}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex flex-col gap-1 text-muted-foreground">
-              <div className="truncate">
-                {t.ipIspLabel}:{' '}
-                <span className="text-foreground">
-                  {info.isp || pendingFieldText}
-                </span>
-              </div>
-              <div className="truncate">
-                {t.ipOrgLabel}:{' '}
-                <span className="text-foreground">
-                  {info.org || pendingFieldText}
-                </span>
-              </div>
-              <div className="truncate">
-                {t.ipLocationLabel}:{' '}
-                <span className="text-foreground">{locationText}</span>
-              </div>
-              <div className="truncate">
-                {t.ipTimezoneLabel}:{' '}
-                <span className="text-foreground">
-                  {info.timezone || pendingFieldText}
-                </span>
+              <div className="flex flex-col gap-1 text-muted-foreground">
+                <div className="truncate">
+                  {t.ipIspLabel}:{' '}
+                  <span className="text-foreground">
+                    {info.isp || pendingFieldText}
+                  </span>
+                </div>
+                <div className="truncate">
+                  {t.ipOrgLabel}:{' '}
+                  <span className="text-foreground">
+                    {info.org || pendingFieldText}
+                  </span>
+                </div>
+                <div className="truncate">
+                  {t.ipLocationLabel}:{' '}
+                  <span className="text-foreground">{locationText}</span>
+                </div>
+                <div className="truncate">
+                  {t.ipTimezoneLabel}:{' '}
+                  <span className="text-foreground">
+                    {info.timezone || pendingFieldText}
+                  </span>
+                </div>
               </div>
             </div>
+            {loading && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1 text-xs font-medium text-foreground shadow-sm">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+                  <span>{t.ipRefreshing}</span>
+                </span>
+              </div>
+            )}
           </div>
         )}
 

@@ -114,7 +114,7 @@ tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.13"
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -150,7 +150,7 @@ objc2-app-kit = { version = "0.3.2", features = [
 
 [target.'cfg(windows)'.dependencies]
 deelevate = { workspace = true }
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 runas = "=1.2.0"
 winreg = "0.56.0"
 windows-service = "0.8.1"

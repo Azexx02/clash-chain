@@ -22,6 +22,8 @@ export const EN_GROUPS = {
   customGroupMembersSuffix: ' members',
   customGroupExitsSuffix: ' exits',
   customGroupSaveBtn: 'Save Group',
+  customGroupSelectAll: 'Select All',
+  customGroupDeselectAll: 'Select None',
   customGroupNeedName: 'Please enter a proxy group name',
   customGroupNeedMember: 'Select at least one fixed exit or regular node',
   customGroupSavedToast: 'Custom proxy groups updated',

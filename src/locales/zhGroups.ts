@@ -21,6 +21,8 @@ export const ZH_GROUPS = {
   customGroupMembersSuffix: ' 个成员',
   customGroupExitsSuffix: ' 个出口',
   customGroupSaveBtn: '保存代理组',
+  customGroupSelectAll: '全选',
+  customGroupDeselectAll: '全不选',
   customGroupNeedName: '请输入代理组名称',
   customGroupNeedMember: '请至少选择一个固定出口或普通节点',
   customGroupSavedToast: '自定义代理组已更新',

@@ -1,7 +1,9 @@
 use crate::asset::AssetPool;
 use crate::cluster::CompilePathHints;
 use crate::dag::{CompiledPath, validate_exit_dag_with_pool};
-use crate::emit::{build_physical_proxies, emit_path_proxies, finalize_mode_2a_config, hidden_select_group};
+use crate::emit::{
+    build_physical_proxies, emit_path_proxies, empty_unhealthy_exit, finalize_mode_2a_config, hidden_select_group,
+};
 use crate::error::ChainError;
 use crate::fingerprint::RESERVED_OBJECT_PREFIX;
 use crate::model::{ChainExitConfig, ChainWorkspaceConfig, ClaimTarget, FailPolicy, OutboundTarget, RoutingMode};
@@ -76,10 +78,20 @@ pub fn compile_workspace_with_hints(
     let mut exit_names = HashMap::new();
     let mut desired_selections = Vec::new();
 
+    let board_names: HashMap<&str, &str> = workspace
+        .boards
+        .iter()
+        .map(|b| (b.id.as_str(), b.name.as_str()))
+        .collect();
     for exit in &workspace.chain_exits {
         exit_names.insert(exit.id.clone(), exit.display_name.clone());
+        let board_name = board_names
+            .get(exit.board_id.as_str())
+            .copied()
+            .unwrap_or(&exit.board_id);
         let info = compile_single_exit(
             exit,
+            board_name,
             pool,
             &[],
             hints,
@@ -137,6 +149,7 @@ fn validate_workspace_exits(workspace: &ChainWorkspaceConfig, pool: &AssetPool) 
 #[allow(clippy::too_many_arguments)]
 fn compile_single_exit(
     exit: &ChainExitConfig,
+    board_name: &str,
     pool: &AssetPool,
     workspace_excluded: &[String],
     hints: &CompilePathHints,
@@ -147,15 +160,18 @@ fn compile_single_exit(
 ) -> CompiledExitInfo {
     let selector_group = format!("{RESERVED_OBJECT_PREFIX}{}.sel", exit.id);
     let Some(exit_phys) = pool.find_node(&exit.exit_node) else {
+        let src_label = pool.source_label(&exit.exit_node.source_id);
         alerts.push(CompileAlert {
             code: "EXIT_NODE_MISSING".to_owned(),
             severity: AlertSeverity::Error,
             message: format!(
-                "Fixed exit '{}' node '{}' is missing; sealed to REJECT",
+                "拓扑组「{board_name}」固定出口「{}」所引用的节点「{}」（来源：{src_label}）已不存在，已安全阻断为 REJECT",
                 exit.display_name, exit.exit_node.display_name
             ),
             exit_id: Some(exit.id.clone()),
             claim_id: None,
+            nav_section: Some("workbench".to_owned()),
+            board_id: Some(exit.board_id.clone()),
         });
         proxy_groups.push(hidden_select_group(&selector_group, &[String::from("REJECT")]));
         return empty_unhealthy_exit(exit, selector_group);
@@ -167,11 +183,13 @@ fn compile_single_exit(
             code: "EXIT_NO_PATHS".to_owned(),
             severity: AlertSeverity::Error,
             message: format!(
-                "Fixed exit '{}' has no available relay or direct paths; sealed to REJECT",
+                "拓扑组「{board_name}」固定出口「{}」当前没有可用的中继或直连路径，已安全阻断为 REJECT",
                 exit.display_name
             ),
             exit_id: Some(exit.id.clone()),
             claim_id: None,
+            nav_section: Some("workbench".to_owned()),
+            board_id: Some(exit.board_id.clone()),
         });
         proxy_groups.push(hidden_select_group(&selector_group, &[String::from("REJECT")]));
         return empty_unhealthy_exit(exit, selector_group);
@@ -222,14 +240,10 @@ fn compile_single_exit(
                 sub_ids.insert(source_id.clone());
             }
             crate::model::RelaySourceItem::CustomGroup { group_id, .. } => {
-                for m in pool.custom_group_members(group_id) {
-                    sub_ids.insert(m.source_id.clone());
-                }
+                sub_ids.extend(pool.custom_group_members(group_id).iter().map(|m| m.source_id.clone()));
             }
             crate::model::RelaySourceItem::CustomPackage { nodes, .. } => {
-                for m in nodes {
-                    sub_ids.insert(m.source_id.clone());
-                }
+                sub_ids.extend(nodes.iter().map(|m| m.source_id.clone()));
             }
         }
     }
@@ -271,24 +285,6 @@ fn compile_single_exit(
         paused: exit.paused,
         strict_manual_only: exit.manual_route.strict_manual_only,
         healthy: true,
-    }
-}
-
-fn empty_unhealthy_exit(exit: &ChainExitConfig, selector_group: String) -> CompiledExitInfo {
-    CompiledExitInfo {
-        exit_id: exit.id.clone(),
-        exit_fingerprint: exit.exit_node.fingerprint.clone(),
-        display_name: exit.display_name.clone(),
-        selector_group,
-        paths: Vec::new(),
-        default_path_obj: "REJECT".to_owned(),
-        relay_names: Vec::new(),
-        relay_probes: Vec::new(),
-        relay_proxy_map: HashMap::new(),
-        subscription_proxy_map: HashMap::new(),
-        paused: exit.paused,
-        strict_manual_only: exit.manual_route.strict_manual_only,
-        healthy: false,
     }
 }
 
@@ -342,8 +338,9 @@ fn detect_global_bypass_warning(
     if bypassed.is_empty() {
         return None;
     }
+    let active_global_label = describe_outbound_label(&workspace.routing.global_outbound, exit_names);
     Some(GlobalBypassWarning {
-        active_global_label: describe_outbound_label(&workspace.routing.global_outbound, exit_names),
+        active_global_label,
         bypassed_claim_names: bypassed,
     })
 }

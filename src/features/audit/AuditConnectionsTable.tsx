@@ -32,6 +32,8 @@ function layerLabel(layer: string, t: MessageMap): string {
       return t.auditLayerSystemBypass
     case 'global':
       return t.auditLayerGlobal
+    case 'core_inner':
+      return t.auditLayerCoreInner
     default:
       return layer
   }
@@ -107,7 +109,11 @@ export function AuditConnectionsTable({
                 {layerLabel(item.matchedLayer, t)}
               </Badge>
               <span className="truncate text-[11px] text-muted-foreground">
-                {item.rule} {item.rulePayload}
+                {item.rule || item.rulePayload
+                  ? `${item.rule} ${item.rulePayload}`.trim()
+                  : item.matchedLayer === 'core_inner'
+                    ? t.auditCoreInnerNoRule
+                    : '—'}
               </span>
             </div>
           )

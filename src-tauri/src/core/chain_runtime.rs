@@ -15,7 +15,7 @@ use chain_outbound::{
     AssetPool, BudgetStatusView, ChainExitConfig, ChainWorkspaceConfig, ClientRoutingConfig, CompilationOutput,
     CompileAlert, CompilePathHints, ExitGuardEngine, ExitTelemetry, GlobalBypassWarning, GuardSupervisor,
     OutboundTarget, ProbeSettings, RoutingMode, SubscriptionSummary, SystemClock, compile_workspace_with_hints,
-    rebind_workspace, validate_exit_dag_with_pool,
+    reconcile_workspace, validate_exit_dag_with_pool,
 };
 use clash_verge_logging::{Type, logging, logging_error};
 use serde_yaml_ng::Mapping;
@@ -106,13 +106,19 @@ impl ChainRuntimeService {
         custom_dns: bool,
     ) -> Result<Mapping> {
         let pool = load_asset_pool(profiles).await?;
-        let mut workspace = self.workspace.read().await.clone();
-        let mut alerts = rebind_workspace(&mut workspace, &pool);
+        let (mut workspace, mut alerts) = (self.workspace.read().await.clone(), Vec::new());
+        let rebind = reconcile_workspace(&mut workspace, &pool);
+        alerts.extend(rebind.alerts);
         let hints = self.guard.export_compile_hints().await;
         let mut compiled = compile_workspace_with_hints(&workspace, &pool, &self.probe_ports, &hints)?;
         alerts.extend(compiled.alerts);
         compiled.alerts = alerts;
         chain_outbound::overlay_compiled_mapping(&mut base, &compiled.config, custom_dns);
+        if rebind.changed
+            && let Err(e) = persist_workspace(&workspace).await
+        {
+            logging!(warn, Type::Config, "Failed to persist reconciled workspace: {e:#}");
+        }
         *self.asset_pool.write().await = pool;
         *self.workspace.write().await = workspace;
         *self.last_compilation.write().await = Some(compiled);
@@ -293,19 +299,6 @@ impl ChainRuntimeService {
         .await
     }
 
-    pub async fn toggle_exit_pause(&self, exit_id: &str, paused: bool) -> Result<ChainSnapshotView> {
-        self.mutate_workspace(|ws| {
-            let exit = ws
-                .chain_exits
-                .iter_mut()
-                .find(|e| e.id == exit_id)
-                .ok_or_else(|| anyhow::anyhow!("chain exit '{exit_id}' not found"))?;
-            exit.paused = paused;
-            Ok(())
-        })
-        .await
-    }
-
     pub(crate) async fn mutate_workspace<F>(&self, f: F) -> Result<ChainSnapshotView>
     where
         F: FnOnce(&mut ChainWorkspaceConfig) -> Result<()>,
@@ -330,11 +323,17 @@ impl ChainRuntimeService {
         let profiles = Config::profiles().await.latest_arc();
         let pool = load_asset_pool(&profiles).await?;
         let mut ws = self.workspace.read().await.clone();
-        let mut alerts = rebind_workspace(&mut ws, &pool);
+        let rebind = reconcile_workspace(&mut ws, &pool);
+        let mut alerts = rebind.alerts;
         let hints = self.guard.export_compile_hints().await;
         let mut compiled = compile_workspace_with_hints(&ws, &pool, &self.probe_ports, &hints)?;
         alerts.extend(compiled.alerts);
         compiled.alerts = alerts;
+        if rebind.changed
+            && let Err(err) = persist_workspace(&ws).await
+        {
+            logging!(warn, Type::Config, "Failed to persist reconciled workspace: {err:#}");
+        }
 
         *self.asset_pool.write().await = pool;
         *self.workspace.write().await = ws;

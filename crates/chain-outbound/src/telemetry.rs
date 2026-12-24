@@ -19,6 +19,10 @@ pub struct CompileAlert {
     pub message: String,
     pub exit_id: Option<String>,
     pub claim_id: Option<String>,
+    #[serde(default)]
+    pub nav_section: Option<String>,
+    #[serde(default)]
+    pub board_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -7,6 +7,7 @@ import type {
   NodeRef,
   SubscriptionSummary,
 } from '@/api/chain'
+import { ProxyGroupNodePicker } from '@/components/ProxyGroupNodePicker'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -15,7 +16,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Select,
   SelectContent,
@@ -62,11 +62,24 @@ function ProxyGroupEditorForm({
     initialGroup?.groupType ?? 'url_test',
   )
   const [exitIds, setExitIds] = useState<Set<string>>(
-    () => new Set(initialGroup?.exitIds ?? []),
+    () =>
+      new Set(
+        (initialGroup?.exitIds ?? []).filter((id) =>
+          chainExits.some((e) => e.id === id),
+        ),
+      ),
   )
-  const [memberTokens, setMemberTokens] = useState<Set<string>>(
-    () => new Set((initialGroup?.members ?? []).map(nodeToken)),
-  )
+  const [memberTokens, setMemberTokens] = useState<Set<string>>(() => {
+    const valid = new Set<string>()
+    for (const sub of subscriptions) {
+      for (const node of sub.nodes) valid.add(nodeToken(node))
+    }
+    return new Set(
+      (initialGroup?.members ?? [])
+        .map(nodeToken)
+        .filter((tok) => valid.has(tok)),
+    )
+  })
   const [query, setQuery] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -128,6 +141,22 @@ function ProxyGroupEditorForm({
       const next = new Set(prev)
       if (next.has(token)) next.delete(token)
       else next.add(token)
+      return next
+    })
+  }
+
+  const selectAllVisible = () => {
+    setMemberTokens((prev) => {
+      const next = new Set(prev)
+      for (const item of availableNodes) next.add(item.token)
+      return next
+    })
+  }
+
+  const deselectAllVisible = () => {
+    setMemberTokens((prev) => {
+      const next = new Set(prev)
+      for (const item of availableNodes) next.delete(item.token)
       return next
     })
   }
@@ -235,47 +264,15 @@ function ProxyGroupEditorForm({
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-foreground">
-            {t.customGroupNodesLabel} ({memberTokens.size})
-          </span>
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t.subNodesSearchPlaceholder}
-            className="h-7 w-48 text-xs"
-          />
-        </div>
-        <ScrollArea className="h-44 rounded-md border border-border bg-muted/20 p-2">
-          <div className="flex flex-col gap-1">
-            {availableNodes.map(({ subLabel, token, node }) => {
-              const checked = memberTokens.has(token)
-              return (
-                <label
-                  key={token}
-                  className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 hover:bg-muted/60"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleMember(token)}
-                      className="h-3.5 w-3.5 accent-primary"
-                    />
-                    <span className="truncate font-medium text-foreground">
-                      {node.displayName}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {subLabel}
-                  </span>
-                </label>
-              )
-            })}
-          </div>
-        </ScrollArea>
-      </div>
+      <ProxyGroupNodePicker
+        query={query}
+        onQueryChange={setQuery}
+        availableNodes={availableNodes}
+        memberTokens={memberTokens}
+        onToggleMember={toggleMember}
+        onSelectAllVisible={selectAllVisible}
+        onDeselectAllVisible={deselectAllVisible}
+      />
 
       {errorMsg && <p className="text-[11px] text-destructive">{errorMsg}</p>}
 

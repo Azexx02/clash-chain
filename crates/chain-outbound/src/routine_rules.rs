@@ -17,6 +17,8 @@ fn push_fallback_alert(alerts: &mut Vec<CompileAlert>, msg: String) -> String {
         message: msg,
         exit_id: None,
         claim_id: None,
+        nav_section: Some("routing".to_owned()),
+        board_id: None,
     });
     format!("{RESERVED_OBJECT_PREFIX}default_outbound")
 }
@@ -34,8 +36,9 @@ pub(crate) fn resolve_routine_target(
         RoutineRuleTarget::DefaultOutbound => format!("{RESERVED_OBJECT_PREFIX}default_outbound"),
         RoutineRuleTarget::RegularNode { node } => pool.find_node(node).map_or_else(
             || {
+                let src_label = pool.source_label(&node.source_id);
                 let m = format!(
-                    "Node '{}' for {context_label} is missing; fell back to default outbound",
+                    "Node '{}' (source: {src_label}) for {context_label} is missing; fell back to default outbound",
                     node.display_name
                 );
                 push_fallback_alert(alerts, m)

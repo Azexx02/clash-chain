@@ -2,6 +2,7 @@
 #![deny(unused_must_use)]
 
 pub mod asset;
+mod asset_groups;
 pub mod bottleneck;
 pub mod budget;
 pub mod cluster;
@@ -38,6 +39,7 @@ pub mod ranker;
 mod ranker_eval;
 mod raw_rule_target;
 pub mod rebind;
+mod rebind_cleanup;
 pub mod reoptimize;
 mod reoptimize_probe;
 pub mod routine_rule_index;
@@ -82,7 +84,7 @@ pub use model::{
 };
 pub use prober::{run_manual_funnel_scan, run_manual_funnel_scan_with_progress};
 pub use prune::{build_exit_paths, build_exit_paths_with_excludes};
-pub use rebind::{parse_workspace_yaml_with_migration, rebind_workspace};
+pub use rebind::{RebindResult, parse_workspace_yaml_with_migration, rebind_workspace, reconcile_workspace};
 pub use routine_rules::{CompiledRuleIndex, CompiledRuleLayer};
 pub use rule_sets::rule_set_provider_name;
 pub use scan_types::{BudgetStatusView, ManualScanReport, PathScanEntry, ScanProgress, ScanStage, ThroughputSample};

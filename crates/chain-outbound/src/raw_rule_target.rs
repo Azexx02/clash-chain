@@ -172,6 +172,8 @@ fn push_missing_target_alert(alerts: &mut Vec<CompileAlert>, detail: String) -> 
         message: detail,
         exit_id: None,
         claim_id: None,
+        nav_section: Some("routing".to_owned()),
+        board_id: None,
     });
     format!("{RESERVED_OBJECT_PREFIX}default_outbound")
 }

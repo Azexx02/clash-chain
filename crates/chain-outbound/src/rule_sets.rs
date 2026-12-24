@@ -72,6 +72,8 @@ pub(crate) fn build_rule_providers(rule_sets: &[RuleSetConfig], alerts: &mut Vec
                 message: format!("Rule set '{}' has invalid URL and was skipped", rs.name),
                 exit_id: None,
                 claim_id: None,
+                nav_section: Some("routing".to_owned()),
+                board_id: None,
             });
             continue;
         }

@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { AppUpdateCard } from '@/features/settings/AppUpdateCard'
 import { ClashSettingsCard } from '@/features/settings/ClashSettingsCard'
 import { ProbeBudgetSettings } from '@/features/settings/ProbeBudgetSettings'
 import { ServiceModeCard } from '@/features/settings/ServiceModeCard'
@@ -154,6 +155,8 @@ export function SettingsFeature() {
           </div>
         </CardContent>
       </Card>
+
+      <AppUpdateCard />
     </div>
   )
 }
