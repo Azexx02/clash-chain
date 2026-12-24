@@ -105,6 +105,12 @@ pub async fn import_profile(url: std::string::String, option: Option<PrfOption>)
 
 #[tauri::command]
 #[specta::specta]
+pub fn take_deep_link_import_event() -> Option<crate::core::notify::notification::DeepLinkImportPayload> {
+    crate::utils::resolve::take_pending_deep_link_import()
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn reorder_profile(active_id: std::string::String, over_id: std::string::String) -> CmdResult {
     let active_id: String = active_id.into();
     let over_id: String = over_id.into();

@@ -17,6 +17,7 @@ import {
 } from '@/api/chain'
 import {
   type ClashInfo,
+  type DeepLinkImportEvent,
   type ProfilesConfig,
   type RunStateView,
   type VergeConfig,
@@ -51,6 +52,7 @@ interface RoutingState {
   profiles: ProfilesConfig | null
   runtimeState: RunStateView | null
   clashInfo: ClashInfo | null
+  deepLinkImport: DeepLinkImportEvent | null
   applyChainSnapshot: (snapshot: ChainSnapshot) => void
   hydrateAll: () => Promise<void>
   refreshChain: () => Promise<void>
@@ -58,6 +60,8 @@ interface RoutingState {
   refreshProfiles: () => Promise<void>
   refreshRuntimeState: () => Promise<RunStateView>
   setRuntimeState: (runtimeState: RunStateView) => void
+  receiveDeepLinkImport: (event: DeepLinkImportEvent) => boolean
+  clearDeepLinkImport: () => void
   switchMode: (mode: RoutingMode) => Promise<void>
   switchOutbound: (target: OutboundTarget) => Promise<void>
   saveRouting: (routing: RoutingConfig) => Promise<boolean>
@@ -68,6 +72,8 @@ interface RoutingState {
 
 export const useRoutingStore = create<RoutingState>((set, get) => {
   let runtimeStateSeq = 0
+  let lastDeepLinkId = 0
+  let lastDeepLinkStatus: DeepLinkImportEvent['status'] | null = null
 
   const applyChainSnapshot = (snapshot: ChainSnapshot) => {
     set({
@@ -110,10 +116,26 @@ export const useRoutingStore = create<RoutingState>((set, get) => {
     profiles: null,
     runtimeState: null,
     clashInfo: null,
+    deepLinkImport: null,
 
     applyChainSnapshot,
 
     clearActionError: () => set({ actionError: null }),
+
+    receiveDeepLinkImport: (event) => {
+      if (
+        event.id < lastDeepLinkId ||
+        (event.id === lastDeepLinkId && event.status === lastDeepLinkStatus)
+      ) {
+        return false
+      }
+      lastDeepLinkId = event.id
+      lastDeepLinkStatus = event.status
+      set({ deepLinkImport: event })
+      return true
+    },
+
+    clearDeepLinkImport: () => set({ deepLinkImport: null }),
 
     hydrateAll: async () => {
       const seq = ++runtimeStateSeq

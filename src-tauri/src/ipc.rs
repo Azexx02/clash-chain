@@ -78,6 +78,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             cmd::patch_profile,
             cmd::create_profile,
             cmd::import_profile,
+            cmd::take_deep_link_import_event,
             cmd::reorder_profile,
             cmd::update_profile,
             cmd::delete_profile,

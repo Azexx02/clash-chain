@@ -92,6 +92,10 @@ impl Handle {
         Self::send_event(FrontendEvent::ChainScanProgress(progress));
     }
 
+    pub fn notify_deep_link_import(payload: super::notification::DeepLinkImportPayload) {
+        Self::send_event(FrontendEvent::DeepLinkImport(payload));
+    }
+
     pub fn notice(status: NoticeStatus, message: impl Into<Arc<str>>) {
         Self::send_event(FrontendEvent::NoticeMessage {
             status,

@@ -22,6 +22,7 @@ use clash_verge_logging::{Type, logging, logging_error};
 #[cfg(target_os = "macos")]
 pub mod dns;
 mod scheme;
+pub(crate) use scheme::{is_deep_link_arg, take_pending_deep_link_import};
 pub(crate) mod window;
 mod window_script;
 
@@ -98,6 +99,13 @@ async fn resolve_setup() {
     Handle::refresh_clash();
     refresh_tray_menu().await;
     resolve_done();
+
+    #[cfg(not(target_os = "macos"))]
+    if let Some(arg) = std::env::args().skip(1).find(|arg| is_deep_link_arg(arg)) {
+        AsyncHandler::spawn(move || async move {
+            resolve_scheme(&arg).await;
+        });
+    }
 }
 
 fn init_scheme() {

@@ -150,6 +150,10 @@ export const commands = {
     __TAURI_INVOKE<null>('create_profile', { item, fileData }),
   importProfile: (url: string, option: PrfOption_Deserialize | null) =>
     __TAURI_INVOKE<null>('import_profile', { url, option }),
+  takeDeepLinkImportEvent: () =>
+    __TAURI_INVOKE<DeepLinkImportPayload_Serialize | null>(
+      'take_deep_link_import_event',
+    ),
   reorderProfile: (activeId: string, overId: string) =>
     __TAURI_INVOKE<null>('reorder_profile', { activeId, overId }),
   updateProfile: (index: string, option: PrfOption_Deserialize | null) =>
@@ -593,6 +597,28 @@ export type CustomProxyGroup_Serialize = {
   url: string
   interval: number
 }
+
+export type DeepLinkImportPayload =
+  | DeepLinkImportPayload_Serialize
+  | DeepLinkImportPayload_Deserialize
+
+export type DeepLinkImportPayload_Deserialize = {
+  id: number
+  status: DeepLinkImportStatus
+  uid?: string | null
+  name?: string | null
+  error?: string | null
+}
+
+export type DeepLinkImportPayload_Serialize = {
+  id: number
+  status: DeepLinkImportStatus
+  uid: string | null
+  name: string | null
+  error: string | null
+}
+
+export type DeepLinkImportStatus = 'importing' | 'succeeded' | 'failed'
 
 export type DelayHistory = {
   time: string
@@ -2143,6 +2169,7 @@ export type VergeEventPayloads_Deserialize = {
   'verge://pending-failures-changed': null
   'chain://state-changed': null
   'chain://scan-progress': ScanProgress
+  'chain://deep-link-import': DeepLinkImportPayload_Deserialize
 }
 
 export type VergeEventPayloads_Serialize = {
@@ -2159,6 +2186,7 @@ export type VergeEventPayloads_Serialize = {
   'verge://pending-failures-changed': null
   'chain://state-changed': null
   'chain://scan-progress': ScanProgress
+  'chain://deep-link-import': DeepLinkImportPayload_Serialize
 }
 
 export type WebDavFile = {

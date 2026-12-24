@@ -79,6 +79,16 @@ mod tests {
             Url::parse("clash-verge://install-config?url=https%253A%252F%252Fexample.invalid%252Fsub&name=Work")?;
         let link = decode_subscription_link(&encoded).expect("double-encoded subscription link");
         assert_eq!(link.url, "https://example.invalid/sub");
+
+        let real_world = Url::parse(
+            "clash://install-config?url=https%3A%2F%2Fcdn.ththsub.com%2Fx%2F0cah6tyazawg-db128be9%3Fclash%3D1%26neo%3D0",
+        )?;
+        let link = decode_subscription_link(&real_world).expect("real-world clash install-config link");
+        assert_eq!(
+            link.url,
+            "https://cdn.ththsub.com/x/0cah6tyazawg-db128be9?clash=1&neo=0"
+        );
+        assert!(link.name.is_none());
         Ok(())
     }
 }

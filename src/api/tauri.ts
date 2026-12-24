@@ -1,7 +1,11 @@
 export { Channel } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
-import type { RunStateView_Serialize, ScanProgress } from '@/api/bindings'
+import type {
+  DeepLinkImportPayload,
+  RunStateView_Serialize,
+  ScanProgress,
+} from '@/api/bindings'
 
 interface CommandFailureShape {
   code?: string | null
@@ -39,6 +43,7 @@ export interface AppEventHandlers {
   onVergeChanged: () => void
   onProfilesChanged: () => void
   onRunStateChanged: (state: RunStateView_Serialize) => void
+  onDeepLinkImport: (event: DeepLinkImportPayload) => void
 }
 
 export async function subscribeAppEvents(
@@ -54,6 +59,9 @@ export async function subscribeAppEvents(
     listen('verge://refresh-profiles', () => {
       handlers.onProfilesChanged()
     }),
+    listen('profile-changed', () => {
+      handlers.onProfilesChanged()
+    }),
     listen('verge://timer-updated', () => {
       handlers.onProfilesChanged()
     }),
@@ -62,6 +70,9 @@ export async function subscribeAppEvents(
     }),
     listen<RunStateView_Serialize>('verge://run-state-changed', (event) => {
       handlers.onRunStateChanged(event.payload)
+    }),
+    listen<DeepLinkImportPayload>('chain://deep-link-import', (event) => {
+      handlers.onDeepLinkImport(event.payload)
     }),
   ])
 

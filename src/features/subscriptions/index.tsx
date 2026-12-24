@@ -21,6 +21,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { DeepLinkImportBanner } from '@/features/subscriptions/DeepLinkImportBanner'
 import { LocalYamlDialog } from '@/features/subscriptions/LocalYamlDialog'
 import { ParsedSubscriptionCard } from '@/features/subscriptions/ParsedSubscriptionCard'
 import { ProfileItemCard } from '@/features/subscriptions/ProfileItemCard'
@@ -33,6 +34,11 @@ export function SubscriptionsFeature() {
   const t = useT()
   const profiles = useRoutingStore((s) => s.profiles)
   const refreshProfiles = useRoutingStore((s) => s.refreshProfiles)
+  const deepLinkImport = useRoutingStore((s) => s.deepLinkImport)
+  const clearDeepLinkImport = useRoutingStore((s) => s.clearDeepLinkImport)
+  const [dismissedReviewId, setDismissedReviewId] = useState<number | null>(
+    null,
+  )
   const subscriptions = useTopologyStore((s) => s.subscriptions)
   const subscriptionExcludedNodes = useTopologyStore(
     (s) => s.subscriptionExcludedNodes,
@@ -56,6 +62,22 @@ export function SubscriptionsFeature() {
     () => new Set(subscriptionExcludedNodes),
     [subscriptionExcludedNodes],
   )
+
+  const autoReviewTarget = useMemo(() => {
+    if (
+      deepLinkImport?.status !== 'succeeded' ||
+      !deepLinkImport.uid ||
+      dismissedReviewId === deepLinkImport.id
+    ) {
+      return null
+    }
+    const added = subscriptions.find(
+      (s) => s.sourceId === deepLinkImport.uid && s.nodes.length > 0,
+    )
+    return added ? { sourceId: added.sourceId, isPostImport: true } : null
+  }, [deepLinkImport, dismissedReviewId, subscriptions])
+
+  const activeManageTarget = manageTarget ?? autoReviewTarget
 
   const openPostImportReview = (prevIds: Set<string>) => {
     const added = useTopologyStore
@@ -194,6 +216,13 @@ export function SubscriptionsFeature() {
         </div>
       )}
 
+      {deepLinkImport && (
+        <DeepLinkImportBanner
+          event={deepLinkImport}
+          onDismiss={clearDeepLinkImport}
+        />
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>{t.importUrlTitle}</CardTitle>
@@ -290,15 +319,21 @@ export function SubscriptionsFeature() {
 
       <SubscriptionNodesDialog
         subscription={
-          manageTarget
+          activeManageTarget
             ? (subscriptions.find(
-                (s) => s.sourceId === manageTarget.sourceId,
+                (s) => s.sourceId === activeManageTarget.sourceId,
               ) ?? null)
             : null
         }
-        isPostImport={manageTarget?.isPostImport ?? false}
+        isPostImport={activeManageTarget?.isPostImport ?? false}
         excludedRelayNodes={subscriptionExcludedNodes}
-        onClose={() => setManageTarget(null)}
+        onClose={() => {
+          if (manageTarget) {
+            setManageTarget(null)
+          } else if (deepLinkImport?.status === 'succeeded') {
+            setDismissedReviewId(deepLinkImport.id)
+          }
+        }}
         onSaveExcluded={setSubscriptionExcludedNodes}
       />
     </div>

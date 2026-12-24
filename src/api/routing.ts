@@ -1,5 +1,6 @@
 import {
   type ClashInfo_Serialize,
+  type DeepLinkImportPayload,
   type IProfiles_Serialize,
   type IVerge_Deserialize,
   type IVerge_Serialize,
@@ -14,9 +15,14 @@ export type VergeConfig = IVerge_Serialize
 export type VergePatch = IVerge_Deserialize
 export type RunStateView = RunStateView_Serialize
 export type ClashInfo = ClashInfo_Serialize
+export type DeepLinkImportEvent = DeepLinkImportPayload
 
 export function fetchProfiles(): Promise<ProfilesConfig> {
   return invokeSafe(() => commands.getProfiles())
+}
+
+export function takeDeepLinkImportEvent(): Promise<DeepLinkImportEvent | null> {
+  return invokeSafe(() => commands.takeDeepLinkImportEvent())
 }
 
 export function importProfileFromUrl(url: string): Promise<null> {

@@ -37,10 +37,29 @@ pub enum FrontendEvent<'a> {
     PendingFailuresChanged,
     ChainStateChanged,
     ChainScanProgress(chain_outbound::ScanProgress),
+    DeepLinkImport(DeepLinkImportPayload),
     #[cfg(target_os = "linux")]
     ThemeChanged {
         theme: tauri::Theme,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DeepLinkImportStatus {
+    Importing,
+    Succeeded,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeepLinkImportPayload {
+    pub id: u64,
+    pub status: DeepLinkImportStatus,
+    pub uid: Option<std::string::String>,
+    pub name: Option<std::string::String>,
+    pub error: Option<std::string::String>,
 }
 
 /// Operation associated with a pending failure.
@@ -431,6 +450,23 @@ fn sample_frontend_events(uid: &str) -> Vec<(FrontendEvent<'_>, &'static str, se
             }),
         ),
         (
+            FrontendEvent::DeepLinkImport(DeepLinkImportPayload {
+                id: 1,
+                status: DeepLinkImportStatus::Succeeded,
+                uid: Some("profile".to_owned()),
+                name: Some("Demo".to_owned()),
+                error: None,
+            }),
+            "chain://deep-link-import",
+            json!({
+                "id": 1,
+                "status": "succeeded",
+                "uid": "profile",
+                "name": "Demo",
+                "error": null,
+            }),
+        ),
+        (
             FrontendEvent::ProfileChanged {
                 current_profile_id: uid,
             },
@@ -484,6 +520,7 @@ frontend_events! {
     pending_failures: () = "verge://pending-failures-changed", FrontendEvent::PendingFailuresChanged => ();
     chain_state: () = "chain://state-changed", FrontendEvent::ChainStateChanged => ();
     chain_scan_progress: chain_outbound::ScanProgress = "chain://scan-progress", FrontendEvent::ChainScanProgress(progress) => progress;
+    deep_link_import: DeepLinkImportPayload = "chain://deep-link-import", FrontendEvent::DeepLinkImport(payload) => payload;
 }
 
 #[derive(serde::Serialize, specta::Type)]

@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
 
+import {
+  type DeepLinkImportEvent,
+  takeDeepLinkImportEvent,
+} from '@/api/routing'
 import { subscribeAppEvents } from '@/api/tauri'
 import { AppContextMenu } from '@/components/layout/AppContextMenu'
 import { AppShell } from '@/components/layout/AppShell'
@@ -47,6 +51,7 @@ export function App() {
   const refreshProfiles = useRoutingStore((s) => s.refreshProfiles)
   const refreshRuntimeState = useRoutingStore((s) => s.refreshRuntimeState)
   const setRuntimeState = useRoutingStore((s) => s.setRuntimeState)
+  const receiveDeepLinkImport = useRoutingStore((s) => s.receiveDeepLinkImport)
   const checkFallbackNotice = useServiceStore((s) => s.checkFallbackNotice)
   const initTheme = useThemeStore((s) => s.initTheme)
   const initLocale = useLocaleStore((s) => s.initLocale)
@@ -57,6 +62,14 @@ export function App() {
     void hydrateAll().then(() => checkFallbackNotice())
     let disposed = false
     let unlisten: (() => void) | undefined
+
+    const handleDeepLinkEvent = (event: DeepLinkImportEvent) => {
+      if (!receiveDeepLinkImport(event)) return
+      setActiveSection('subscriptions')
+      if (event.status === 'succeeded') {
+        void refreshProfiles()
+      }
+    }
 
     void subscribeAppEvents({
       onChainStateChanged: () => {
@@ -71,12 +84,18 @@ export function App() {
       onRunStateChanged: (state) => {
         setRuntimeState(state)
       },
+      onDeepLinkImport: handleDeepLinkEvent,
     }).then((fn) => {
       if (disposed) {
         fn()
       } else {
         unlisten = fn
         void refreshRuntimeState().catch(() => null)
+        void takeDeepLinkImportEvent()
+          .then((pending) => {
+            if (!disposed && pending) handleDeepLinkEvent(pending)
+          })
+          .catch(() => null)
       }
     })
 
@@ -90,6 +109,7 @@ export function App() {
     hydrateAll,
     initLocale,
     initTheme,
+    receiveDeepLinkImport,
     refreshChain,
     refreshProfiles,
     refreshRuntimeState,

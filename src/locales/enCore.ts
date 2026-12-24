@@ -143,6 +143,10 @@ export const EN_CORE: CoreMessageMap = {
   importUrlTitle: 'Import Subscription URL',
   importUrlDesc:
     'Supports multiple providers and preserves workbench routes across updates',
+  deepLinkImportingTip: 'Importing subscription from external link…',
+  deepLinkImportedTip: 'Imported subscription from external link: ',
+  deepLinkImportFailedPrefix: 'External link import failed: ',
+  dismissNoticeBtn: 'Dismiss notice',
   fetchingBtn: 'Fetching…',
   importSubBtn: 'Import Subscription',
   profilesListTitle: 'Profiles & Sources',
